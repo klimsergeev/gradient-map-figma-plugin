@@ -1,0 +1,13 @@
+{
+  "name": "Gradient Map",
+  "id": "gradient-map-plugin",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "reasoning": "Внешняя сеть не нужна: ColorThief бандлится локально в UI, пиксели изображения передаются из main в UI через postMessage (exportAsync PNG)."
+  }
+}

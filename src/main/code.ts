@@ -1,0 +1,128 @@
+// Main thread (sandbox): доступ к Figma API, без DOM.
+// Задача 5 — Figma-адаптер: детекция инстанса, exportAsync(PNG) → UI,
+// приём/кеш палитры, перекраска gradientStops по выбранной гармонии.
+
+import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
+import { applyHarmony } from '../core/harmonies/index.js';
+import { hashPalette, mulberry32, DISTRIBUTIONS } from '../core/color-utils.js';
+import {
+    detectInstance,
+    collectAnatomy,
+    buildStripeMap,
+    writeStops,
+    type StripeNode,
+} from './adapter.js';
+
+// baseMap MVP — хардкод `mix` (CLAUDE.md «Distribution убран»).
+const BASE_MAP = DISTRIBUTIONS.mix.map;
+
+/** Типобезопасная отправка сообщения в UI. */
+function postToUI(msg: MainToUI): void {
+    figma.ui.postMessage(msg);
+}
+
+figma.showUI(__html__, { width: 420, height: 280 });
+
+// ── Состояние сессии (main хранит палитру и собранную анатомию) ───────────────
+// Палитру кешируем в main (решение MVP): UI шлёт только { harmony } на RECOLOR.
+// Полоски кешируем, чтобы не пересобирать дерево на каждый запрос (и читать
+// gradientStops на момент перекраски).
+let cachedPalette: string[] | null = null;
+let cachedStripes: StripeNode[] | null = null;
+
+/** Сброс кеша (новая попытка детекции). */
+function resetCache(): void {
+    cachedPalette = null;
+    cachedStripes = null;
+}
+
+// ── Детекция + сбор анатомии + экспорт пикселей ───────────────────────────────
+/**
+ * Валидирует выделение, собирает анатомию, экспортирует изображение в PNG и
+ * шлёт байты в UI. Любой отказ — figma.notify + сообщение в UI + ранний выход.
+ */
+async function detectAndExport(): Promise<void> {
+    resetCache();
+
+    const det = await detectInstance();
+    if (!det.ok) {
+        figma.notify(det.reason);
+        postToUI({ type: 'ERROR', message: det.reason });
+        return;
+    }
+
+    const anatomy = collectAnatomy(det.instance);
+    if (!anatomy.ok) {
+        figma.notify(anatomy.reason);
+        // Отсутствие изображения — отдельное состояние UI (NO_IMAGE).
+        postToUI(anatomy.noImage ? { type: 'NO_IMAGE' } : { type: 'ERROR', message: anatomy.reason });
+        return;
+    }
+
+    cachedStripes = anatomy.stripes;
+
+    // Экспорт отрисованного изображения (с кропом/трансформом) в PNG.
+    let bytes: Uint8Array;
+    try {
+        bytes = await anatomy.imageNode.exportAsync({ format: 'PNG' });
+    } catch (err) {
+        const reason = `Не удалось экспортировать изображение: ${err instanceof Error ? err.message : String(err)}`;
+        figma.notify(reason);
+        postToUI({ type: 'ERROR', message: reason });
+        return;
+    }
+
+    postToUI({ type: 'IMAGE_BYTES', bytes });
+}
+
+// ── Перекраска ─────────────────────────────────────────────────────────────────
+/** Применяет гармонию к закешированным полоскам по закешированной палитре. */
+function recolor(harmony: HarmonyId): void {
+    if (!cachedPalette) {
+        const reason = 'Палитра ещё не извлечена. Дождитесь её готовности и повторите.';
+        figma.notify(reason);
+        return;
+    }
+    if (!cachedStripes) {
+        const reason = 'Полоски не собраны. Перевыделите инстанс «Cover / Desktop cover».';
+        figma.notify(reason);
+        return;
+    }
+
+    const seed = hashPalette(cachedPalette);
+    const rng = mulberry32(seed);
+
+    // Читаем актуальные стопы на момент перекраски и строим модель ядра.
+    const stripeMap = buildStripeMap(cachedStripes);
+    const recolored = applyHarmony(harmony, cachedPalette, stripeMap, rng, { baseMap: BASE_MAP });
+
+    writeStops(cachedStripes, recolored);
+    figma.notify('Готово');
+}
+
+// ── Мост ─────────────────────────────────────────────────────────────────────
+figma.ui.onmessage = (msg: UIToMain) => {
+    switch (msg.type) {
+        case 'UI_READY':
+            // UI готов — запускаем детекцию текущего выделения.
+            void detectAndExport();
+            break;
+        case 'PALETTE':
+            // main кеширует палитру (решение MVP).
+            cachedPalette = msg.palette;
+            break;
+        case 'RECOLOR_REQUEST':
+            recolor(msg.harmony);
+            break;
+        default: {
+            // Полнота union: при добавлении типа компилятор укажет на пропуск.
+            const _exhaustive: never = msg;
+            return _exhaustive;
+        }
+    }
+};
+
+// Перезапуск детекции при смене выделения (удобство: не нужно переоткрывать плагин).
+figma.on('selectionchange', () => {
+    void detectAndExport();
+});

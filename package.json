@@ -1,0 +1,22 @@
+{
+  "name": "gradient-map-plugin",
+  "version": "0.1.0",
+  "description": "Figma-плагин для Ticketland: перекраска градиентов баннера по цветовой гармонии из палитры изображения",
+  "private": true,
+  "scripts": {
+    "build": "node esbuild.config.js",
+    "watch": "node esbuild.config.js --watch",
+    "dev": "npm run watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "colorthief": "3.3.1"
+  },
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.0.0",
+    "esbuild": "^0.19.0",
+    "typescript": "^5.0.0",
+    "vitest": "^4.1.8"
+  }
+}

@@ -1,0 +1,251 @@
+// Figma-адаптер (main, задача 5): детекция инстанса, сбор анатомии (11 полосок
+// + слой-изображение), чтение/запись gradientStops в формат ядра.
+//
+// Источник истины по анатомии — CLAUDE.md «Анатомия инстанса (ground truth, задача 4)»:
+//   - детекция: ровно 1 InstanceNode; getMainComponentAsync() → parent COMPONENT_SET
+//     с name === "Cover / Desktop cover";
+//   - 11 полосок = прямые дети ноды «Branding foreground» (вложенный INSTANCE)
+//     с GRADIENT_* fill, упорядочить по `_z<N>` (z1→0 … z11→10);
+//   - слой-изображение = нода «Image content» с IMAGE fill, imageHash !== null.
+//
+// Модель стопа ядра (src/core/harmonies/_rotational.ts): Stop = { position, rgb 0..255, a }.
+// Figma ColorStop.color = { r,g,b,a } в 0..1 → конвертируем ×255 при чтении, ÷255 при записи.
+
+import type { StripeEntry, Stop } from '../core/harmonies/index.js';
+
+// Анкеры из CLAUDE.md (значение-в-значение).
+const TARGET_NAME = 'Cover / Desktop cover';
+const BRANDING_FG_NAME = 'Branding foreground';
+const IMAGE_CONTENT_NAME = 'Image content';
+const EXPECTED_STRIPES = 11;
+
+// ── Результаты с явной причиной отказа (для figma.notify + ранний выход) ───────
+
+export type DetectResult =
+    | { ok: true; instance: InstanceNode }
+    | { ok: false; reason: string };
+
+export type AnatomyResult =
+    | { ok: true; stripes: StripeNode[]; imageNode: SceneNode & GeometryMixin }
+    | { ok: false; reason: string; noImage?: boolean };
+
+/** Полоска: нода + индекс её градиентного fill + порядковый z-index (0..10). */
+export interface StripeNode {
+    node: SceneNode & GeometryMixin;
+    fillIndex: number; // индекс первого GRADIENT_* fill в node.fills
+    zIndex: number; // 0..10 (из `_z<N>`)
+}
+
+// ── Детекция целевого инстанса ────────────────────────────────────────────────
+
+/**
+ * Валидация selection: ровно 1 InstanceNode, mainComponent в COMPONENT_SET
+ * с именем «Cover / Desktop cover». async — под documentAccess:"dynamic-page".
+ * Fallback на имя самого компонента (если он вне сета) — как в инспекции задачи 4.
+ */
+export async function detectInstance(): Promise<DetectResult> {
+    const sel = figma.currentPage.selection;
+
+    if (sel.length === 0) {
+        return { ok: false, reason: 'Ничего не выделено. Выделите инстанс «Cover / Desktop cover».' };
+    }
+    if (sel.length > 1) {
+        return { ok: false, reason: `Выделено ${sel.length} нод. Нужна ровно одна — инстанс «Cover / Desktop cover».` };
+    }
+
+    const node = sel[0];
+    if (node.type !== 'INSTANCE') {
+        return {
+            ok: false,
+            reason: `Выделена нода типа ${node.type}, а нужен инстанс (INSTANCE) «Cover / Desktop cover».`,
+        };
+    }
+
+    const main = await node.getMainComponentAsync();
+    if (!main) {
+        return { ok: false, reason: 'Не удалось получить mainComponent инстанса. Нужен живой инстанс «Cover / Desktop cover».' };
+    }
+
+    const parent = main.parent;
+    const setName = parent && parent.type === 'COMPONENT_SET' ? parent.name : null;
+    const isTarget = setName === TARGET_NAME || main.name === TARGET_NAME;
+    if (!isTarget) {
+        return {
+            ok: false,
+            reason: `Это не «Cover / Desktop cover» (mainComponent="${main.name}", set="${setName}"). Нужен инстанс этого компонента.`,
+        };
+    }
+
+    return { ok: true, instance: node };
+}
+
+// ── Сбор анатомии ──────────────────────────────────────────────────────────────
+
+/** Нода с читаемым массивом fills (не figma.mixed). */
+function hasReadableFills(node: SceneNode): node is SceneNode & GeometryMixin & { fills: readonly Paint[] } {
+    return 'fills' in node && Array.isArray((node as GeometryMixin).fills);
+}
+
+/** Индекс первого видимого GRADIENT_* fill, либо -1. */
+function firstGradientFillIndex(fills: readonly Paint[]): number {
+    for (let i = 0; i < fills.length; i++) {
+        const p = fills[i];
+        if (p.type.startsWith('GRADIENT_') && p.visible !== false) return i;
+    }
+    return -1;
+}
+
+/** Рекурсивный поиск первой ноды по имени (в поддереве, включая корень). */
+function findByName(root: SceneNode, name: string): SceneNode | null {
+    if (root.name === name) return root;
+    if ('children' in root) {
+        for (const child of root.children) {
+            const found = findByName(child, name);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+/** Парсит z-индекс из имени вида "279_scale_z1" → 0 (z1→0 … z11→10). null если нет. */
+function parseZIndex(name: string): number | null {
+    const m = /_z(\d+)\b/.exec(name);
+    if (!m) return null;
+    const n = parseInt(m[1], 10);
+    if (!Number.isFinite(n) || n < 1) return null;
+    return n - 1;
+}
+
+/**
+ * Собирает 11 полосок (прямые дети «Branding foreground» с видимым GRADIENT_* fill,
+ * упорядоченные по `_z<N>`) и слой-изображение «Image content» (IMAGE fill, imageHash !== null).
+ */
+export function collectAnatomy(instance: InstanceNode): AnatomyResult {
+    // 1) Branding foreground.
+    const brandingFg = findByName(instance, BRANDING_FG_NAME);
+    if (!brandingFg) {
+        return { ok: false, reason: `Не найдена нода «${BRANDING_FG_NAME}» внутри инстанса. Структура компонента не та.` };
+    }
+    if (!('children' in brandingFg)) {
+        return { ok: false, reason: `Нода «${BRANDING_FG_NAME}» не содержит дочерних слоёв-полосок.` };
+    }
+
+    // 2) Прямые дети с видимым GRADIENT_* fill + zIndex из имени.
+    const stripes: StripeNode[] = [];
+    for (const child of brandingFg.children) {
+        if (!hasReadableFills(child)) continue;
+        const fillIndex = firstGradientFillIndex(child.fills);
+        if (fillIndex < 0) continue;
+        const zIndex = parseZIndex(child.name);
+        if (zIndex === null) {
+            return {
+                ok: false,
+                reason: `У полоски «${child.name}» нет суффикса _z<N> для упорядочивания. Структура ассета изменилась.`,
+            };
+        }
+        stripes.push({ node: child, fillIndex, zIndex });
+    }
+
+    if (stripes.length !== EXPECTED_STRIPES) {
+        return {
+            ok: false,
+            reason: `Найдено ${stripes.length} полосок (с GRADIENT-фоном) вместо ${EXPECTED_STRIPES}. Проверьте слой «${BRANDING_FG_NAME}».`,
+        };
+    }
+
+    // Упорядочить по zIndex (0..10) и проверить уникальность/полноту.
+    stripes.sort((a, b) => a.zIndex - b.zIndex);
+    for (let i = 0; i < stripes.length; i++) {
+        if (stripes[i].zIndex !== i) {
+            return {
+                ok: false,
+                reason: `z-индексы полосок не образуют непрерывный ряд z1..z11 (на позиции ${i} индекс ${stripes[i].zIndex}).`,
+            };
+        }
+    }
+
+    // 3) Слой-изображение.
+    const imageNode = findByName(instance, IMAGE_CONTENT_NAME);
+    if (!imageNode || !hasReadableFills(imageNode)) {
+        return { ok: false, reason: `Не найден слой-изображение «${IMAGE_CONTENT_NAME}». Возможно, вариант без изображения.`, noImage: true };
+    }
+    const imageFill = imageNode.fills.find(
+        (p): p is ImagePaint => p.type === 'IMAGE' && p.visible !== false,
+    );
+    if (!imageFill) {
+        return { ok: false, reason: `У слоя «${IMAGE_CONTENT_NAME}» нет видимого изображения (IMAGE fill скрыт или отсутствует).`, noImage: true };
+    }
+    if (imageFill.imageHash === null) {
+        return { ok: false, reason: `В слое «${IMAGE_CONTENT_NAME}» нет изображения (imageHash === null). Выберите инстанс с картинкой.`, noImage: true };
+    }
+
+    return { ok: true, stripes, imageNode };
+}
+
+// ── Чтение стопов: Figma gradientStops → модель ядра ───────────────────────────
+
+/** Читает первый GRADIENT_* fill полоски в Stop[] (rgb 0..255, position/a как есть). */
+function readStops(stripe: StripeNode): Stop[] {
+    const paint = (stripe.node.fills as readonly Paint[])[stripe.fillIndex] as GradientPaint;
+    return paint.gradientStops.map((s) => ({
+        position: s.position,
+        rgb: {
+            r: s.color.r * 255,
+            g: s.color.g * 255,
+            b: s.color.b * 255,
+        },
+        a: s.color.a,
+    }));
+}
+
+/** Собирает входную модель ядра: index = zIndex (для baseMap), stops из Figma. */
+export function buildStripeMap(stripes: StripeNode[]): StripeEntry[] {
+    return stripes.map((stripe) => ({
+        index: stripe.zIndex,
+        stops: readStops(stripe),
+    }));
+}
+
+// ── Запись стопов: модель ядра → Figma (иммутабельно) ──────────────────────────
+
+/** rgb 0..255 → канал 0..1 c клампом. */
+function ch01(v: number): number {
+    const x = v / 255;
+    return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/**
+ * Иммутабельная запись результата гармонии в полоски:
+ *   клон fills → клон нужного paint → новый gradientStops (индекс-в-индекс:
+ *   меняем только RGB, сохраняем исходные position и a) → присваиваем node.fills целиком.
+ * stripes и recolored упорядочены одинаково (по zIndex); сопоставляем по позиции.
+ */
+export function writeStops(stripes: StripeNode[], recolored: StripeEntry[]): void {
+    for (let i = 0; i < stripes.length; i++) {
+        const stripe = stripes[i];
+        const result = recolored[i];
+
+        const node = stripe.node;
+        // Клонируем массив fills (он иммутабелен — нельзя мутировать на месте).
+        const newFills = (node.fills as readonly Paint[]).map((p) => p);
+        const paint = newFills[stripe.fillIndex] as GradientPaint;
+
+        // Клонируем paint и его gradientStops: меняем только RGB, position/a — исходные.
+        const newStops: ColorStop[] = paint.gradientStops.map((orig, j) => {
+            const rgb = result.stops[j].rgb;
+            return {
+                position: orig.position, // сохраняем
+                color: {
+                    r: ch01(rgb.r),
+                    g: ch01(rgb.g),
+                    b: ch01(rgb.b),
+                    a: orig.color.a, // сохраняем
+                },
+            };
+        });
+
+        const newPaint: GradientPaint = { ...paint, gradientStops: newStops };
+        newFills[stripe.fillIndex] = newPaint;
+        node.fills = newFills; // присваиваем массив целиком
+    }
+}
