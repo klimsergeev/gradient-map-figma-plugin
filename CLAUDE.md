@@ -38,7 +38,7 @@
 - Выделение: требуем **ровно один** подходящий инстанс, иначе `figma.notify` и выход.
 - Источник палитры: **отрисованный** слой-изображение через `node.exportAsync({format:'PNG'})` (с учётом кропа/трансформа), не оригинал байтов. Если изображения нет (`No image=True` / `imageHash===null`) — notify.
 - Извлечение палитры: бандлим **ровно `colorthief@3.3.1`** (как в исходнике, статический `ColorThief.getPalette(img, {colorCount,quality,colorSpace,ignoreWhite})`), локально в UI iframe. Переносим пост-фильтр `passHslFilter` и добор серым `[128,128,128]` до 5 цветов.
-- Гармонии MVP: Analogous + Complementary. Остальные 5 — позже (конфиги переносимы).
+- Гармонии MVP: Analogous + Complementary. Остальные 4 (Triadic, Tetradic, Split-Complementary, Monochromatic) — позже (конфиги переносимы). Brand (восстановление оригинала) — вне скоупа.
 - Distribution (mix/zones) **убран** — хардкодим один baseMap (`mix`, `color-utils.js:5`).
 - Brand-режим (восстановление оригинала) НЕ нужен — исходные цвета в ассете компонента.
 
