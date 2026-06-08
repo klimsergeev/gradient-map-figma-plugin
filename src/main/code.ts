@@ -6,8 +6,7 @@ import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
 import { applyHarmony } from '../core/harmonies/index.js';
 import { hashPalette, mulberry32, DISTRIBUTIONS } from '../core/color-utils.js';
 import {
-    detectInstance,
-    collectAnatomy,
+    detectTarget,
     buildStripeMap,
     writeStops,
     type StripeNode,
@@ -38,27 +37,22 @@ function resetCache(): void {
 
 // ── Детекция + сбор анатомии + экспорт пикселей ───────────────────────────────
 /**
- * Валидирует выделение, собирает анатомию, экспортирует изображение в PNG и
- * шлёт байты в UI. Любой отказ — figma.notify + сообщение в UI + ранний выход.
+ * Структурная детекция цели (по анатомии), экспорт изображения в PNG и
+ * отправка байтов в UI. Любой отказ — figma.notify + сообщение в UI + ранний выход.
+ * Детекция синхронная: getMainComponentAsync удалён, async-ожиданий нет.
  */
 async function detectAndExport(): Promise<void> {
     resetCache();
 
-    const det = await detectInstance();
+    const det = detectTarget();
     if (!det.ok) {
         figma.notify(det.reason);
-        postToUI({ type: 'ERROR', message: det.reason });
-        return;
-    }
-
-    const anatomy = collectAnatomy(det.instance);
-    if (!anatomy.ok) {
-        figma.notify(anatomy.reason);
         // Отсутствие изображения — отдельное состояние UI (NO_IMAGE).
-        postToUI(anatomy.noImage ? { type: 'NO_IMAGE' } : { type: 'ERROR', message: anatomy.reason });
+        postToUI(det.noImage ? { type: 'NO_IMAGE' } : { type: 'ERROR', message: det.reason });
         return;
     }
 
+    const anatomy = det.anatomy;
     cachedStripes = anatomy.stripes;
 
     // Экспорт отрисованного изображения (с кропом/трансформом) в PNG.
@@ -84,7 +78,7 @@ function recolor(harmony: HarmonyId): void {
         return;
     }
     if (!cachedStripes) {
-        const reason = 'Полоски не собраны. Перевыделите инстанс «Cover / Desktop cover».';
+        const reason = 'Полоски не собраны. Перевыделите баннер с нужной анатомией.';
         figma.notify(reason);
         return;
     }

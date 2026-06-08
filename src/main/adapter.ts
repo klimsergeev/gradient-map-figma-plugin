@@ -1,32 +1,42 @@
-// Figma-адаптер (main, задача 5): детекция инстанса, сбор анатомии (11 полосок
-// + слой-изображение), чтение/запись gradientStops в формат ядра.
+// Figma-адаптер (main, задача 5): СТРУКТУРНАЯ детекция цели по анатомии,
+// сбор анатомии (11 полосок + слой-изображение), чтение/запись gradientStops
+// в формат ядра.
 //
-// Источник истины по анатомии — CLAUDE.md «Анатомия инстанса (ground truth, задача 4)»:
-//   - детекция: ровно 1 InstanceNode; getMainComponentAsync() → parent COMPONENT_SET
-//     с name === "Cover / Desktop cover";
-//   - 11 полосок = прямые дети ноды «Branding foreground» (вложенный INSTANCE)
-//     с GRADIENT_* fill, упорядочить по `_z<N>` (z1→0 … z11→10);
-//   - слой-изображение = нода «Image content» с IMAGE fill, imageHash !== null.
+// Детекция (решение 2026-06-09 — структурная, без имени/key):
+//   - selection = ровно 1 нода ЛЮБОГО типа (INSTANCE, FRAME-после-detach и т.п.);
+//   - цель = нода, внутри которой collectAnatomy находит анатомию:
+//       * слой «Branding foreground» с ровно 11 прямыми детьми-полосками `_z1…_z11`
+//         (видимый GRADIENT_* fill), упорядоченными по `_z<N>` (z1→0 … z11→10);
+//       * слой «Image content» с IMAGE fill, imageHash !== null.
+//   - имя/key самой ноды и её мастер-компонента НЕ участвуют в матчинге;
+//     getMainComponentAsync/проверка типа INSTANCE удалены.
+//   - имена ВНУТРИ («Branding foreground», «Image content», `_z`) — стабильны,
+//     на них опираемся. ≠11 полосок → «не тот объект» (отказ из collectAnatomy).
 //
 // Модель стопа ядра (src/core/harmonies/_rotational.ts): Stop = { position, rgb 0..255, a }.
 // Figma ColorStop.color = { r,g,b,a } в 0..1 → конвертируем ×255 при чтении, ÷255 при записи.
 
 import type { StripeEntry, Stop } from '../core/harmonies/index.js';
 
-// Анкеры из CLAUDE.md (значение-в-значение).
-const TARGET_NAME = 'Cover / Desktop cover';
+// Анкеры из CLAUDE.md (значение-в-значение). Имена ВНУТРИ ноды — стабильны.
 const BRANDING_FG_NAME = 'Branding foreground';
 const IMAGE_CONTENT_NAME = 'Image content';
 const EXPECTED_STRIPES = 11;
 
-// ── Результаты с явной причиной отказа (для figma.notify + ранний выход) ───────
+// Человекочитаемая подсказка в текстах notify (НЕ участвует в матчинге).
+const TARGET_HINT = 'Cover / Desktop cover';
 
-export type DetectResult =
-    | { ok: true; instance: InstanceNode }
-    | { ok: false; reason: string };
+// Любая нода с читаемым массивом детей (корень для обхода анатомии).
+type ContainerNode = SceneNode & ChildrenMixin;
+
+// ── Результаты с явной причиной отказа (для figma.notify + ранний выход) ───────
 
 export type AnatomyResult =
     | { ok: true; stripes: StripeNode[]; imageNode: SceneNode & GeometryMixin }
+    | { ok: false; reason: string; noImage?: boolean };
+
+export type DetectResult =
+    | { ok: true; target: ContainerNode; anatomy: Extract<AnatomyResult, { ok: true }> }
     | { ok: false; reason: string; noImage?: boolean };
 
 /** Полоска: нода + индекс её градиентного fill + порядковый z-index (0..10). */
@@ -36,47 +46,47 @@ export interface StripeNode {
     zIndex: number; // 0..10 (из `_z<N>`)
 }
 
-// ── Детекция целевого инстанса ────────────────────────────────────────────────
+// ── Структурная детекция цели ─────────────────────────────────────────────────
 
 /**
- * Валидация selection: ровно 1 InstanceNode, mainComponent в COMPONENT_SET
- * с именем «Cover / Desktop cover». async — под documentAccess:"dynamic-page".
- * Fallback на имя самого компонента (если он вне сета) — как в инспекции задачи 4.
+ * Валидация selection: ровно 1 нода ЛЮБОГО типа, внутри которой есть искомая
+ * анатомия (collectAnatomy). Тип ноды (INSTANCE/FRAME/…) НЕ проверяется —
+ * поддерживаются инстансы, detached-фреймы, копии, форки другого мастера.
+ * Имя/key самой ноды и мастер-компонента в детекции не участвуют.
  */
-export async function detectInstance(): Promise<DetectResult> {
+export function detectTarget(): DetectResult {
     const sel = figma.currentPage.selection;
 
     if (sel.length === 0) {
-        return { ok: false, reason: 'Ничего не выделено. Выделите инстанс «Cover / Desktop cover».' };
+        return {
+            ok: false,
+            reason: `Ничего не выделено. Выделите баннер (инстанс или фрейм с анатомией «${TARGET_HINT}»).`,
+        };
     }
     if (sel.length > 1) {
-        return { ok: false, reason: `Выделено ${sel.length} нод. Нужна ровно одна — инстанс «Cover / Desktop cover».` };
+        return {
+            ok: false,
+            reason: `Выделено ${sel.length} нод. Нужна ровно одна — баннер с нужной анатомией.`,
+        };
     }
 
     const node = sel[0];
-    if (node.type !== 'INSTANCE') {
+    if (!('children' in node)) {
         return {
             ok: false,
-            reason: `Выделена нода типа ${node.type}, а нужен инстанс (INSTANCE) «Cover / Desktop cover».`,
+            reason: `Выделена нода типа ${node.type} без вложенных слоёв. Нужен баннер с анатомией «${TARGET_HINT}».`,
         };
     }
 
-    const main = await node.getMainComponentAsync();
-    if (!main) {
-        return { ok: false, reason: 'Не удалось получить mainComponent инстанса. Нужен живой инстанс «Cover / Desktop cover».' };
+    // Цель определяется НАЛИЧИЕМ анатомии, а не типом/именем ноды.
+    // Причина отказа из collectAnatomy и есть сигнал «не тот объект».
+    const anatomy = collectAnatomy(node);
+    if (!anatomy.ok) {
+        // noImage пробрасываем — отдельное состояние UI (NO_IMAGE), как раньше.
+        return { ok: false, reason: anatomy.reason, noImage: anatomy.noImage };
     }
 
-    const parent = main.parent;
-    const setName = parent && parent.type === 'COMPONENT_SET' ? parent.name : null;
-    const isTarget = setName === TARGET_NAME || main.name === TARGET_NAME;
-    if (!isTarget) {
-        return {
-            ok: false,
-            reason: `Это не «Cover / Desktop cover» (mainComponent="${main.name}", set="${setName}"). Нужен инстанс этого компонента.`,
-        };
-    }
-
-    return { ok: true, instance: node };
+    return { ok: true, target: node, anatomy };
 }
 
 // ── Сбор анатомии ──────────────────────────────────────────────────────────────
@@ -120,11 +130,11 @@ function parseZIndex(name: string): number | null {
  * Собирает 11 полосок (прямые дети «Branding foreground» с видимым GRADIENT_* fill,
  * упорядоченные по `_z<N>`) и слой-изображение «Image content» (IMAGE fill, imageHash !== null).
  */
-export function collectAnatomy(instance: InstanceNode): AnatomyResult {
+export function collectAnatomy(root: ContainerNode): AnatomyResult {
     // 1) Branding foreground.
-    const brandingFg = findByName(instance, BRANDING_FG_NAME);
+    const brandingFg = findByName(root, BRANDING_FG_NAME);
     if (!brandingFg) {
-        return { ok: false, reason: `Не найдена нода «${BRANDING_FG_NAME}» внутри инстанса. Структура компонента не та.` };
+        return { ok: false, reason: `Не найдена нода «${BRANDING_FG_NAME}» внутри выделенной ноды. Структура баннера не та.` };
     }
     if (!('children' in brandingFg)) {
         return { ok: false, reason: `Нода «${BRANDING_FG_NAME}» не содержит дочерних слоёв-полосок.` };
@@ -165,7 +175,7 @@ export function collectAnatomy(instance: InstanceNode): AnatomyResult {
     }
 
     // 3) Слой-изображение.
-    const imageNode = findByName(instance, IMAGE_CONTENT_NAME);
+    const imageNode = findByName(root, IMAGE_CONTENT_NAME);
     if (!imageNode || !hasReadableFills(imageNode)) {
         return { ok: false, reason: `Не найден слой-изображение «${IMAGE_CONTENT_NAME}». Возможно, вариант без изображения.`, noImage: true };
     }
