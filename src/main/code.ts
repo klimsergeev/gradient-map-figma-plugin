@@ -5,11 +5,15 @@
 import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
 import { applyHarmony } from '../core/harmonies/index.js';
 import { hashPalette, mulberry32, DISTRIBUTIONS } from '../core/color-utils.js';
+import { retintBackground } from '../core/background.js';
 import {
     detectTarget,
     buildStripeMap,
     writeStops,
+    readGradientStops,
+    writeGradientStops,
     type StripeNode,
+    type BackgroundTarget,
 } from './adapter.js';
 
 // baseMap MVP — хардкод `mix` (CLAUDE.md «Distribution убран»).
@@ -32,11 +36,14 @@ figma.showUI(__html__, { width: 300, height: 240 });
 // gradientStops на момент перекраски).
 let cachedPalette: string[] | null = null;
 let cachedStripes: StripeNode[] | null = null;
+// Фоновый градиент корневой ноды (опционально; может отсутствовать).
+let cachedBackground: BackgroundTarget | null = null;
 
 /** Сброс кеша (новая попытка детекции). */
 function resetCache(): void {
     cachedPalette = null;
     cachedStripes = null;
+    cachedBackground = null;
 }
 
 // ── Детекция + сбор анатомии + экспорт пикселей ───────────────────────────────
@@ -58,6 +65,8 @@ async function detectAndExport(): Promise<void> {
 
     const anatomy = det.anatomy;
     cachedStripes = anatomy.stripes;
+    // Фон опционален: anatomy.background может быть undefined.
+    cachedBackground = anatomy.background ? anatomy.background : null;
 
     // Экспорт отрисованного изображения (с кропом/трансформом) в PNG.
     let bytes: Uint8Array;
@@ -95,6 +104,16 @@ function recolor(harmony: HarmonyId): void {
     const recolored = applyHarmony(harmony, cachedPalette, stripeMap, rng, { baseMap: BASE_MAP });
 
     writeStops(cachedStripes, recolored);
+
+    // Ретинт фонового градиента под доминанту палитры (palette[0]).
+    // Best-effort: если фона нет — молча пропускаем (полоски уже перекрашены).
+    if (cachedBackground && cachedPalette.length > 0) {
+        const dominant = cachedPalette[0];
+        const bgStops = readGradientStops(cachedBackground.node, cachedBackground.fillIndex);
+        const retinted = retintBackground(dominant, bgStops);
+        writeGradientStops(cachedBackground.node, cachedBackground.fillIndex, retinted);
+    }
+
     figma.notify('Готово');
 }
 
