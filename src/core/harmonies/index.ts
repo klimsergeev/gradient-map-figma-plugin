@@ -1,13 +1,23 @@
-// Реестр гармоний (MVP: только Analogous + Complementary).
-// Исходник js/harmonies/index.js дополнительно регистрировал brand,
-// monochromatic, triadic, tetradic, splitComplementary — НЕ переносим
-// (вне скоупа MVP, см. CLAUDE.md «Гармонии MVP»).
+// Реестр гармоний: 6 гармоний (Analogous, Complementary, Triadic, Tetradic,
+// Split-Complementary, Monochromatic). Конфиги портированы из исходника
+// js/harmonies/*.js значение-в-значение. Brand (восстановление оригинала) —
+// вне скоупа, не переносим (см. CLAUDE.md «Гармонии MVP»).
 
 import { applyAnalogous } from './analogous.js';
 import { applyComplementary } from './complementary.js';
+import { applyTriadic } from './triadic.js';
+import { applyTetradic } from './tetradic.js';
+import { applySplitComplementary } from './splitComplementary.js';
+import { applyMonochromatic } from './monochromatic.js';
 import { StripeEntry } from './_rotational.js';
 
-export type HarmonyId = 'analogous' | 'complementary';
+export type HarmonyId =
+    | 'analogous'
+    | 'complementary'
+    | 'triadic'
+    | 'tetradic'
+    | 'splitComplementary'
+    | 'monochromatic';
 
 export type HarmonyApply = (
     palette: string[],
@@ -19,6 +29,10 @@ export type HarmonyApply = (
 export const HARMONIES: Record<HarmonyId, { label: string; apply: HarmonyApply }> = {
     analogous: { label: 'Analogous', apply: applyAnalogous },
     complementary: { label: 'Complementary', apply: applyComplementary },
+    triadic: { label: 'Triadic', apply: applyTriadic },
+    tetradic: { label: 'Tetradic', apply: applyTetradic },
+    splitComplementary: { label: 'Split-Complementary', apply: applySplitComplementary },
+    monochromatic: { label: 'Monochromatic', apply: applyMonochromatic },
 };
 
 /**
@@ -36,5 +50,12 @@ export function applyHarmony(
     return harmony.apply(palette, stripeMap, rng, options);
 }
 
-export { applyAnalogous, applyComplementary };
+export {
+    applyAnalogous,
+    applyComplementary,
+    applyTriadic,
+    applyTetradic,
+    applySplitComplementary,
+    applyMonochromatic,
+};
 export type { StripeEntry, Stop } from './_rotational.js';

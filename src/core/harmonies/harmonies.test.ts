@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hashPalette, mulberry32, DISTRIBUTIONS } from '../color-utils.js';
+import { hashPalette, mulberry32, DISTRIBUTIONS, hexToHsl, rgbToHsl } from '../color-utils.js';
 import { applyHarmony, HARMONIES } from './index.js';
 import { Stop, StripeEntry } from './_rotational.js';
 
@@ -30,7 +30,14 @@ function rngFor(palette: string[]): () => number {
     return mulberry32(hashPalette(palette));
 }
 
-describe.each(['analogous', 'complementary'] as const)('applyHarmony(%s)', (id) => {
+describe.each([
+    'analogous',
+    'complementary',
+    'triadic',
+    'tetradic',
+    'splitComplementary',
+    'monochromatic',
+] as const)('applyHarmony(%s)', (id) => {
     it('детерминизм: одна палитра → идентичный результат', () => {
         const a = applyHarmony(id, COLOR_PALETTE, mkStripeMap(), rngFor(COLOR_PALETTE), {
             baseMap: DISTRIBUTIONS.mix.map,
@@ -138,13 +145,59 @@ describe('ч/б палитра (baseS<5) идёт по grey-ветке', () => {
     });
 });
 
+describe('monochromatic: jitterMode lightness (hue базы не крутится, варьируется L)', () => {
+    // У monochromatic offsets3Variants=[[0,0,0]], offsets2=[0,0] → hue не сдвигается
+    // от базового. jitter применяется к L (jitterMode:'lightness'), а не к H.
+    // Проверяем: hue всех стопов == hue базового цвета палитры (с точностью округления
+    // через hsl↔rgb), при этом L варьируется (стопы внутри полоски различаются по L).
+    it('hue каждого стопа совпадает с hue базового цвета (hue не вращается)', () => {
+        const out = applyHarmony('monochromatic', COLOR_PALETTE, mkStripeMap(), rngFor(COLOR_PALETTE), {
+            baseMap: DISTRIBUTIONS.mix.map,
+        });
+        out.forEach((stripe) => {
+            const baseIdx = DISTRIBUTIONS.mix.map[stripe.index] ?? 0;
+            const baseHex = COLOR_PALETTE[baseIdx] || COLOR_PALETTE[0];
+            const baseH = hexToHsl(baseHex).h;
+            stripe.stops.forEach((stop) => {
+                const { h } = rgbToHsl(stop.rgb.r, stop.rgb.g, stop.rgb.b);
+                // Допуск: round-trip hsl→rgb→hsl и jitter по L дают дрейф hue до ~3°.
+                const diff = Math.min(
+                    Math.abs(h - baseH),
+                    360 - Math.abs(h - baseH),
+                );
+                expect(diff).toBeLessThan(4);
+            });
+        });
+    });
+
+    it('L варьируется внутри 3-stop полоски (lDeltas3 ±20 активны)', () => {
+        // 3-stop полоски имеют нечётный index в mkStripeMap (i%2===1).
+        const out = applyHarmony('monochromatic', COLOR_PALETTE, mkStripeMap(), rngFor(COLOR_PALETTE), {
+            baseMap: DISTRIBUTIONS.mix.map,
+        });
+        const threeStop = out.find((s) => s.stops.length === 3);
+        expect(threeStop).toBeDefined();
+        const ls = threeStop!.stops.map((st) => rgbToHsl(st.rgb.r, st.rgb.g, st.rgb.b).l);
+        // Крайние стопы (lDelta ±20) ощутимо различаются по L.
+        const spread = Math.max(...ls) - Math.min(...ls);
+        expect(spread).toBeGreaterThan(10);
+    });
+});
+
 describe('реестр HARMONIES', () => {
-    it('содержит ровно analogous и complementary', () => {
-        expect(Object.keys(HARMONIES).sort()).toEqual(['analogous', 'complementary']);
+    it('содержит ровно 6 гармоний в нужном порядке', () => {
+        expect(Object.keys(HARMONIES)).toEqual([
+            'analogous',
+            'complementary',
+            'triadic',
+            'tetradic',
+            'splitComplementary',
+            'monochromatic',
+        ]);
     });
 
     it('applyHarmony бросает на неизвестной гармонии', () => {
         // @ts-expect-error — проверяем рантайм-защиту
-        expect(() => applyHarmony('triadic', COLOR_PALETTE, mkStripeMap(), rngFor(COLOR_PALETTE))).toThrow();
+        expect(() => applyHarmony('nope', COLOR_PALETTE, mkStripeMap(), rngFor(COLOR_PALETTE))).toThrow();
     });
 });

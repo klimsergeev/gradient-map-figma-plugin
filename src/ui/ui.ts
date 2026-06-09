@@ -15,8 +15,14 @@ function postToMain(msg: UIToMain): void {
 
 // ── DOM-рефы ────────────────────────────────────────────────────────────────
 const swatchesEl = document.getElementById('swatches') as HTMLDivElement;
-const harmonyEl = document.getElementById('harmony') as HTMLSelectElement;
+const harmonyEl = document.getElementById('harmony') as HTMLDivElement;
 const recolorBtn = document.getElementById('recolor') as HTMLButtonElement;
+
+/** Текущая выбранная гармония из сегмент-контрола (radio-группа). Дефолт — analogous. */
+function selectedHarmony(): HarmonyId {
+    const checked = harmonyEl.querySelector<HTMLInputElement>('input[name="harmony"]:checked');
+    return (checked?.value as HarmonyId) ?? 'analogous';
+}
 const statusEl = document.getElementById('status') as HTMLDivElement;
 
 // Палитра живёт в main (он кеширует и хеширует её в seed). UI хранит флаг
@@ -101,7 +107,7 @@ window.onmessage = (event: MessageEvent) => {
 // ── Кнопка «Перекрасить» ──────────────────────────────────────────────────────
 recolorBtn.addEventListener('click', () => {
     if (!hasPalette) return;
-    const harmony = harmonyEl.value as HarmonyId;
+    const harmony = selectedHarmony();
     // Палитру не кладём в запрос — main кеширует её сам (см. types.ts MsgRecolorRequest).
     postToMain({ type: 'RECOLOR_REQUEST', harmony });
 });

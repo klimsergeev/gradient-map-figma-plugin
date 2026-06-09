@@ -46,20 +46,61 @@
                 #fafafa;
         }
 
-        /* Селект гармонии */
-        select {
+        /* Иконочный сегментированный контрол гармонии (radio-группа, 1 ряд) */
+        .segmented {
+            display: flex;
             width: 100%;
-            height: 32px;
-            padding: 0 8px;
-            font-family: inherit;
-            font-size: 11px;
-            color: var(--text);
-            background: var(--bg);
-            border: 1px solid var(--border);
+            gap: 2px;
+        }
+        .segmented__item {
+            flex: 1 1 0;
+            min-width: 0;
+            position: relative;
+            display: flex;
+        }
+        /* Радио-инпут скрыт, но доступен с клавиатуры (фокус ловит label через :focus-visible) */
+        .segmented__input {
+            position: absolute;
+            opacity: 0;
+            width: 0;
+            height: 0;
+            margin: 0;
+        }
+        .segmented__label {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 4px 2px;
             border-radius: var(--radius);
             cursor: pointer;
+            user-select: none;
         }
-        select:focus { outline: none; border-color: var(--accent); }
+        /* SVG-иконка: бледно-серая подложка-круг, тёмно-серые точки/линии */
+        .segmented__icon {
+            display: block;
+            width: 40px;
+            height: 40px;
+        }
+        .ic-bg   { fill: #ebebeb; }
+        .ic-line { stroke: #595959; stroke-width: 1.6; fill: none; }
+        .ic-dot  { fill: #595959; }
+        /* split-complementary/triadic/tetradic используют polygon для линий —
+           заливку у него гасим, оставляем только обводку */
+        polygon.ic-line { fill: none; }
+
+        .segmented__label:hover .ic-bg   { fill: #e0e0e0; }
+        .segmented__label:hover .ic-line { stroke: #404040; }
+        .segmented__label:hover .ic-dot  { fill: #404040; }
+
+        /* Активный сегмент: акцентная подложка + акцентные точки/линии */
+        .segmented__input:checked + .segmented__label .ic-bg   { fill: #d6ecff; }
+        .segmented__input:checked + .segmented__label .ic-line { stroke: var(--accent); }
+        .segmented__input:checked + .segmented__label .ic-dot  { fill: var(--accent); }
+        .segmented__input:focus-visible + .segmented__label {
+            outline: 2px solid var(--accent);
+            outline-offset: -1px;
+        }
 
         /* Кнопка */
         button {
@@ -107,10 +148,83 @@
 
         <div class="field">
             <div class="section-label">Гармония</div>
-            <select id="harmony">
-                <option value="analogous">Analogous</option>
-                <option value="complementary">Complementary</option>
-            </select>
+            <!-- Порядок ОТОБРАЖЕНИЯ: analogous первым (дефолт), далее как в референсе.
+                 Подписи убраны — полное название гармонии в title-тултипе на label.
+                 Чтобы переставить сегменты — переставь блоки .segmented__item;
+                 id/value (HarmonyId) и маппинг не меняются. Дефолт (checked) — analogous. -->
+            <div class="segmented" id="harmony" role="radiogroup" aria-label="Гармония">
+                <div class="segmented__item">
+                    <input class="segmented__input" type="radio" name="harmony" id="h-analogous" value="analogous" checked />
+                    <label class="segmented__label" for="h-analogous" title="Analogous — аналоговая (−25°, 0°, +25°)">
+                        <svg class="segmented__icon" viewBox="0 0 40 40" aria-hidden="true">
+                            <circle class="ic-bg" cx="20" cy="20" r="18"/>
+                            <path class="ic-line" d="M 15.35 10.03 A 11 11 0 0 1 24.65 10.03"/>
+                            <circle class="ic-dot" cx="15.35" cy="10.03" r="2.4"/>
+                            <circle class="ic-dot" cx="20" cy="9" r="2.4"/>
+                            <circle class="ic-dot" cx="24.65" cy="10.03" r="2.4"/>
+                        </svg>
+                    </label>
+                </div>
+                <div class="segmented__item">
+                    <input class="segmented__input" type="radio" name="harmony" id="h-complementary" value="complementary" />
+                    <label class="segmented__label" for="h-complementary" title="Complementary — комплементарная (0°, 180°)">
+                        <svg class="segmented__icon" viewBox="0 0 40 40" aria-hidden="true">
+                            <circle class="ic-bg" cx="20" cy="20" r="18"/>
+                            <line class="ic-line" x1="20" y1="9" x2="20" y2="31"/>
+                            <circle class="ic-dot" cx="20" cy="9" r="2.4"/>
+                            <circle class="ic-dot" cx="20" cy="31" r="2.4"/>
+                        </svg>
+                    </label>
+                </div>
+                <div class="segmented__item">
+                    <input class="segmented__input" type="radio" name="harmony" id="h-monochromatic" value="monochromatic" />
+                    <label class="segmented__label" for="h-monochromatic" title="Monochromatic — монохромная (один тон, разная светлота)">
+                        <svg class="segmented__icon" viewBox="0 0 40 40" aria-hidden="true">
+                            <circle class="ic-bg" cx="20" cy="20" r="18"/>
+                            <line class="ic-line" x1="20" y1="14" x2="20" y2="26"/>
+                            <circle class="ic-dot" cx="20" cy="14" r="2.4"/>
+                            <circle class="ic-dot" cx="20" cy="26" r="2.4"/>
+                        </svg>
+                    </label>
+                </div>
+                <div class="segmented__item">
+                    <input class="segmented__input" type="radio" name="harmony" id="h-splitComplementary" value="splitComplementary" />
+                    <label class="segmented__label" for="h-splitComplementary" title="Split-Complementary — раздельно-комплементарная (0°, 150°, 210°)">
+                        <svg class="segmented__icon" viewBox="0 0 40 40" aria-hidden="true">
+                            <circle class="ic-bg" cx="20" cy="20" r="18"/>
+                            <polygon class="ic-line" points="20,9 25.5,29.53 14.5,29.53"/>
+                            <circle class="ic-dot" cx="20" cy="9" r="2.4"/>
+                            <circle class="ic-dot" cx="25.5" cy="29.53" r="2.4"/>
+                            <circle class="ic-dot" cx="14.5" cy="29.53" r="2.4"/>
+                        </svg>
+                    </label>
+                </div>
+                <div class="segmented__item">
+                    <input class="segmented__input" type="radio" name="harmony" id="h-triadic" value="triadic" />
+                    <label class="segmented__label" for="h-triadic" title="Triadic — триада (0°, 120°, 240°)">
+                        <svg class="segmented__icon" viewBox="0 0 40 40" aria-hidden="true">
+                            <circle class="ic-bg" cx="20" cy="20" r="18"/>
+                            <polygon class="ic-line" points="20,9 29.53,25.5 10.47,25.5"/>
+                            <circle class="ic-dot" cx="20" cy="9" r="2.4"/>
+                            <circle class="ic-dot" cx="29.53" cy="25.5" r="2.4"/>
+                            <circle class="ic-dot" cx="10.47" cy="25.5" r="2.4"/>
+                        </svg>
+                    </label>
+                </div>
+                <div class="segmented__item">
+                    <input class="segmented__input" type="radio" name="harmony" id="h-tetradic" value="tetradic" />
+                    <label class="segmented__label" for="h-tetradic" title="Tetradic — тетрада (0°, 90°, 180°, 270°)">
+                        <svg class="segmented__icon" viewBox="0 0 40 40" aria-hidden="true">
+                            <circle class="ic-bg" cx="20" cy="20" r="18"/>
+                            <polygon class="ic-line" points="20,9 31,20 20,31 9,20"/>
+                            <circle class="ic-dot" cx="20" cy="9" r="2.4"/>
+                            <circle class="ic-dot" cx="31" cy="20" r="2.4"/>
+                            <circle class="ic-dot" cx="20" cy="31" r="2.4"/>
+                            <circle class="ic-dot" cx="9" cy="20" r="2.4"/>
+                        </svg>
+                    </label>
+                </div>
+            </div>
         </div>
 
         <button id="recolor" disabled>Перекрасить</button>
