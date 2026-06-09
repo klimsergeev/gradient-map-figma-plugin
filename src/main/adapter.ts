@@ -31,8 +31,24 @@ type ContainerNode = SceneNode & ChildrenMixin;
 
 // ── Результаты с явной причиной отказа (для figma.notify + ранний выход) ───────
 
+/**
+ * Фоновый градиент корневой ноды (опционально; best-effort).
+ * `node` — корень (ContainerNode), но с гарантированно читаемым fills
+ * (заполняется только под guard'ом hasReadableFills), поэтому тип сужен
+ * до SceneNode & GeometryMixin для read/writeGradientStops.
+ */
+export interface BackgroundTarget {
+    node: SceneNode & GeometryMixin;
+    fillIndex: number;
+}
+
 export type AnatomyResult =
-    | { ok: true; stripes: StripeNode[]; imageNode: SceneNode & GeometryMixin }
+    | {
+          ok: true;
+          stripes: StripeNode[];
+          imageNode: SceneNode & GeometryMixin;
+          background?: BackgroundTarget;
+      }
     | { ok: false; reason: string; noImage?: boolean };
 
 export type DetectResult =
@@ -189,14 +205,28 @@ export function collectAnatomy(root: ContainerNode): AnatomyResult {
         return { ok: false, reason: `В слое «${IMAGE_CONTENT_NAME}» нет изображения (imageHash === null). Выберите инстанс с картинкой.`, noImage: true };
     }
 
-    return { ok: true, stripes, imageNode };
+    // 4) Фон корневой ноды — опционально (best-effort): первый видимый GRADIENT_*
+    //    fill самой выделенной ноды. Нет читаемых fills или нет GRADIENT — фон
+    //    остаётся undefined, перекраска фона пропускается (НЕ падаем).
+    let background: BackgroundTarget | undefined = undefined;
+    if (hasReadableFills(root)) {
+        const bgIdx = firstGradientFillIndex(root.fills);
+        if (bgIdx >= 0) {
+            background = { node: root, fillIndex: bgIdx };
+        }
+    }
+
+    return { ok: true, stripes, imageNode, background };
 }
 
 // ── Чтение стопов: Figma gradientStops → модель ядра ───────────────────────────
 
-/** Читает первый GRADIENT_* fill полоски в Stop[] (rgb 0..255, position/a как есть). */
-function readStops(stripe: StripeNode): Stop[] {
-    const paint = (stripe.node.fills as readonly Paint[])[stripe.fillIndex] as GradientPaint;
+/** Читает GRADIENT_* fill ноды по индексу в Stop[] (rgb 0..255, position/a как есть). */
+export function readGradientStops(
+    node: SceneNode & GeometryMixin,
+    fillIndex: number,
+): Stop[] {
+    const paint = (node.fills as readonly Paint[])[fillIndex] as GradientPaint;
     return paint.gradientStops.map((s) => ({
         position: s.position,
         rgb: {
@@ -206,6 +236,11 @@ function readStops(stripe: StripeNode): Stop[] {
         },
         a: s.color.a,
     }));
+}
+
+/** Читает первый GRADIENT_* fill полоски в Stop[] (rgb 0..255, position/a как есть). */
+function readStops(stripe: StripeNode): Stop[] {
+    return readGradientStops(stripe.node, stripe.fillIndex);
 }
 
 /** Собирает входную модель ядра: index = zIndex (для baseMap), stops из Figma. */
@@ -225,37 +260,44 @@ function ch01(v: number): number {
 }
 
 /**
- * Иммутабельная запись результата гармонии в полоски:
+ * Иммутабельная запись новых RGB в GRADIENT_* fill ноды по индексу:
  *   клон fills → клон нужного paint → новый gradientStops (индекс-в-индекс:
- *   меняем только RGB, сохраняем исходные position и a) → присваиваем node.fills целиком.
+ *   меняем только RGB, сохраняем исходные position и a исходного ColorStop) →
+ *   присваиваем node.fills целиком (массив fills иммутабелен — не мутируем на месте).
+ * `recoloredStops` упорядочены так же, как gradientStops fill'а; сопоставляем по позиции.
+ */
+export function writeGradientStops(
+    node: SceneNode & GeometryMixin,
+    fillIndex: number,
+    recoloredStops: Stop[],
+): void {
+    const newFills = (node.fills as readonly Paint[]).map((p) => p);
+    const paint = newFills[fillIndex] as GradientPaint;
+
+    const newStops: ColorStop[] = paint.gradientStops.map((orig, j) => {
+        const rgb = recoloredStops[j].rgb;
+        return {
+            position: orig.position, // сохраняем
+            color: {
+                r: ch01(rgb.r),
+                g: ch01(rgb.g),
+                b: ch01(rgb.b),
+                a: orig.color.a, // сохраняем
+            },
+        };
+    });
+
+    const newPaint: GradientPaint = { ...paint, gradientStops: newStops };
+    newFills[fillIndex] = newPaint;
+    node.fills = newFills; // присваиваем массив целиком
+}
+
+/**
+ * Иммутабельная запись результата гармонии в полоски (см. writeGradientStops).
  * stripes и recolored упорядочены одинаково (по zIndex); сопоставляем по позиции.
  */
 export function writeStops(stripes: StripeNode[], recolored: StripeEntry[]): void {
     for (let i = 0; i < stripes.length; i++) {
-        const stripe = stripes[i];
-        const result = recolored[i];
-
-        const node = stripe.node;
-        // Клонируем массив fills (он иммутабелен — нельзя мутировать на месте).
-        const newFills = (node.fills as readonly Paint[]).map((p) => p);
-        const paint = newFills[stripe.fillIndex] as GradientPaint;
-
-        // Клонируем paint и его gradientStops: меняем только RGB, position/a — исходные.
-        const newStops: ColorStop[] = paint.gradientStops.map((orig, j) => {
-            const rgb = result.stops[j].rgb;
-            return {
-                position: orig.position, // сохраняем
-                color: {
-                    r: ch01(rgb.r),
-                    g: ch01(rgb.g),
-                    b: ch01(rgb.b),
-                    a: orig.color.a, // сохраняем
-                },
-            };
-        });
-
-        const newPaint: GradientPaint = { ...paint, gradientStops: newStops };
-        newFills[stripe.fillIndex] = newPaint;
-        node.fills = newFills; // присваиваем массив целиком
+        writeGradientStops(stripes[i].node, stripes[i].fillIndex, recolored[i].stops);
     }
 }
