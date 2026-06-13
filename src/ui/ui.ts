@@ -25,14 +25,50 @@ function selectedHarmony(): HarmonyId {
 }
 const statusEl = document.getElementById('status') as HTMLDivElement;
 
+// Линк на оригинальный компонент в файле «Granit UI» (другой файл, не песочница).
+// Сообщения, где упоминается компонент, содержат COMPONENT_LABEL как подстроку
+// (приходят из main/adapter.ts) — на UI-стороне подменяем этот токен на <a>.
+const COMPONENT_LABEL = '«Cover / Desktop cover»';
+const COMPONENT_URL =
+    'https://www.figma.com/design/rYtZ44pDhD9GlMIe5iIWqM/%F0%9F%97%BF-Granit-UI?node-id=4013-136';
+
 // Палитра живёт в main (он кеширует и хеширует её в seed). UI хранит флаг
 // «есть ли палитра» только чтобы управлять доступностью кнопки.
 let hasPalette = false;
 
 // ── Рендер ──────────────────────────────────────────────────────────────────
+// Правка пользователя (2026-06-13): ошибки показываем тем же серым (--ink-2),
+// что и информационные сообщения, — отдельного красного цвета нет. Семантику
+// «это ошибка» несём только в aria (assertive live-region), не в цвете.
+//
+// Если text содержит COMPONENT_LABEL — рендерим статус из DOM-узлов:
+// текст до токена + <a> с названием компонента + текст после. Строим через
+// createTextNode/createElement (НЕ innerHTML): в сообщениях есть ${node.type} —
+// сырой HTML недопустим (инъекция). Если токена нет — обычный textContent.
 function setStatus(text: string, isError = false): void {
-    statusEl.textContent = text;
-    statusEl.classList.toggle('status--error', isError);
+    const idx = text.indexOf(COMPONENT_LABEL);
+    if (idx === -1) {
+        statusEl.textContent = text;
+    } else {
+        statusEl.textContent = '';
+        statusEl.appendChild(document.createTextNode(text.slice(0, idx)));
+
+        const link = document.createElement('a');
+        link.href = COMPONENT_URL;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = COMPONENT_LABEL;
+        statusEl.appendChild(link);
+
+        statusEl.appendChild(document.createTextNode(text.slice(idx + COMPONENT_LABEL.length)));
+    }
+    if (isError) {
+        statusEl.setAttribute('role', 'alert');
+        statusEl.setAttribute('aria-live', 'assertive');
+    } else {
+        statusEl.removeAttribute('role');
+        statusEl.setAttribute('aria-live', 'polite');
+    }
 }
 
 function renderSwatches(palette: string[] | null): void {
@@ -64,7 +100,7 @@ async function handleImageBytes(bytes: Uint8Array): Promise<void> {
         renderSwatches(palette);
         postToMain({ type: 'PALETTE', palette });
         setPaletteReady(true);
-        setStatus('Палитра готова. Выберите гармонию и нажмите «Перекрасить».');
+        setStatus('Палитра готова. Выберите гармонию и нажмите «Перекрасить»');
     } catch (err) {
         renderSwatches(null);
         setPaletteReady(false);
@@ -89,7 +125,7 @@ window.onmessage = (event: MessageEvent) => {
         case 'NO_IMAGE':
             renderSwatches(null);
             setPaletteReady(false);
-            setStatus('В инстансе нет изображения — палитру извлечь не из чего.', true);
+            setStatus('В инстансе нет изображения — палитру извлечь не из чего', true);
             break;
         case 'ERROR':
             renderSwatches(null);

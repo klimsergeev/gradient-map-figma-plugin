@@ -76,13 +76,13 @@ export function detectTarget(): DetectResult {
     if (sel.length === 0) {
         return {
             ok: false,
-            reason: `Ничего не выделено. Выделите баннер (инстанс или фрейм с анатомией «${TARGET_HINT}»).`,
+            reason: `Ничего не выделено. Выделите баннер (инстанс или фрейм с анатомией «${TARGET_HINT}»)`,
         };
     }
     if (sel.length > 1) {
         return {
             ok: false,
-            reason: `Выделено ${sel.length} нод. Нужна ровно одна — баннер с нужной анатомией.`,
+            reason: `Выделено ${sel.length} нод. Нужна ровно одна — баннер с нужной анатомией`,
         };
     }
 
@@ -90,7 +90,7 @@ export function detectTarget(): DetectResult {
     if (!('children' in node)) {
         return {
             ok: false,
-            reason: `Выделена нода типа ${node.type} без вложенных слоёв. Нужен баннер с анатомией «${TARGET_HINT}».`,
+            reason: `Выделена нода типа ${node.type} без вложенных слоёв. Нужен баннер с анатомией «${TARGET_HINT}»`,
         };
     }
 
@@ -150,10 +150,10 @@ export function collectAnatomy(root: ContainerNode): AnatomyResult {
     // 1) Branding foreground.
     const brandingFg = findByName(root, BRANDING_FG_NAME);
     if (!brandingFg) {
-        return { ok: false, reason: `Не найдена нода «${BRANDING_FG_NAME}» внутри выделенной ноды. Структура баннера не та.` };
+        return { ok: false, reason: `Не найдена нода «${BRANDING_FG_NAME}» внутри выделенной ноды. Структура баннера не та` };
     }
     if (!('children' in brandingFg)) {
-        return { ok: false, reason: `Нода «${BRANDING_FG_NAME}» не содержит дочерних слоёв-полосок.` };
+        return { ok: false, reason: `Нода «${BRANDING_FG_NAME}» не содержит дочерних слоёв-полосок` };
     }
 
     // 2) Прямые дети с видимым GRADIENT_* fill + zIndex из имени.
@@ -166,7 +166,7 @@ export function collectAnatomy(root: ContainerNode): AnatomyResult {
         if (zIndex === null) {
             return {
                 ok: false,
-                reason: `У полоски «${child.name}» нет суффикса _z<N> для упорядочивания. Структура ассета изменилась.`,
+                reason: `У полоски «${child.name}» нет суффикса _z<N> для упорядочивания. Структура ассета изменилась`,
             };
         }
         stripes.push({ node: child, fillIndex, zIndex });
@@ -175,7 +175,7 @@ export function collectAnatomy(root: ContainerNode): AnatomyResult {
     if (stripes.length !== EXPECTED_STRIPES) {
         return {
             ok: false,
-            reason: `Найдено ${stripes.length} полосок (с GRADIENT-фоном) вместо ${EXPECTED_STRIPES}. Проверьте слой «${BRANDING_FG_NAME}».`,
+            reason: `Найдено ${stripes.length} полосок (с GRADIENT-фоном) вместо ${EXPECTED_STRIPES}. Проверьте слой «${BRANDING_FG_NAME}»`,
         };
     }
 
@@ -185,7 +185,7 @@ export function collectAnatomy(root: ContainerNode): AnatomyResult {
         if (stripes[i].zIndex !== i) {
             return {
                 ok: false,
-                reason: `z-индексы полосок не образуют непрерывный ряд z1..z11 (на позиции ${i} индекс ${stripes[i].zIndex}).`,
+                reason: `z-индексы полосок не образуют непрерывный ряд z1..z11 (на позиции ${i} индекс ${stripes[i].zIndex})`,
             };
         }
     }
@@ -193,16 +193,16 @@ export function collectAnatomy(root: ContainerNode): AnatomyResult {
     // 3) Слой-изображение.
     const imageNode = findByName(root, IMAGE_CONTENT_NAME);
     if (!imageNode || !hasReadableFills(imageNode)) {
-        return { ok: false, reason: `Не найден слой-изображение «${IMAGE_CONTENT_NAME}». Возможно, вариант без изображения.`, noImage: true };
+        return { ok: false, reason: `Не найден слой-изображение «${IMAGE_CONTENT_NAME}». Возможно, вариант без изображения`, noImage: true };
     }
     const imageFill = imageNode.fills.find(
         (p): p is ImagePaint => p.type === 'IMAGE' && p.visible !== false,
     );
     if (!imageFill) {
-        return { ok: false, reason: `У слоя «${IMAGE_CONTENT_NAME}» нет видимого изображения (IMAGE fill скрыт или отсутствует).`, noImage: true };
+        return { ok: false, reason: `У слоя «${IMAGE_CONTENT_NAME}» нет видимого изображения (IMAGE fill скрыт или отсутствует)`, noImage: true };
     }
     if (imageFill.imageHash === null) {
-        return { ok: false, reason: `В слое «${IMAGE_CONTENT_NAME}» нет изображения (imageHash === null). Выберите инстанс с картинкой.`, noImage: true };
+        return { ok: false, reason: `В слое «${IMAGE_CONTENT_NAME}» нет изображения (imageHash === null). Выберите инстанс с картинкой`, noImage: true };
     }
 
     // 4) Фон корневой ноды — опционально (best-effort): первый видимый GRADIENT_*
