@@ -6,18 +6,25 @@ import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
 import { applyHarmony } from '../core/harmonies/index.js';
 import { hashPalette, mulberry32, DISTRIBUTIONS } from '../core/color-utils.js';
 import { retintBackground } from '../core/background.js';
+import { retintSolid } from '../core/solid.js';
 import {
     detectTarget,
     buildStripeMap,
     writeStops,
     readGradientStops,
     writeGradientStops,
+    readSolidColor,
+    writeSolidColor,
     type StripeNode,
-    type BackgroundTarget,
+    type BackgroundPlan,
 } from './adapter.js';
 
-// baseMap MVP — хардкод `mix` (CLAUDE.md «Distribution убран»).
-const BASE_MAP = DISTRIBUTIONS.mix.map;
+// baseMap по типу обложки.
+// Десктоп — `mix` (11 элементов, CLAUDE.md «Distribution убран»).
+const BASE_MAP_DESKTOP = DISTRIBUTIONS.mix.map;
+// Мобайл — дефолт `[0,1,2,3,4,0]` (6 элементов; раскладку цвет→полоска
+// дизайнер может уточнить позже, см. plan-mobile-cover-anatomy.md).
+const BASE_MAP_MOBILE: readonly number[] = [0, 1, 2, 3, 4, 0];
 
 /** Типобезопасная отправка сообщения в UI. */
 function postToUI(msg: MainToUI): void {
@@ -37,13 +44,16 @@ figma.showUI(__html__, { width: 380, height: 310 });
 // gradientStops на момент перекраски).
 let cachedPalette: string[] | null = null;
 let cachedStripes: StripeNode[] | null = null;
-// Фоновый градиент корневой ноды (опционально; может отсутствовать).
-let cachedBackground: BackgroundTarget | null = null;
+// Тип обложки (определяет baseMap полосок и тип ретинта фона).
+let cachedKind: 'desktop' | 'mobile' | null = null;
+// План перекраски фона (gradient — десктоп; solid-таргеты — мобайл; может отсутствовать).
+let cachedBackground: BackgroundPlan | null = null;
 
 /** Сброс кеша (новая попытка детекции). */
 function resetCache(): void {
     cachedPalette = null;
     cachedStripes = null;
+    cachedKind = null;
     cachedBackground = null;
 }
 
@@ -66,6 +76,7 @@ async function detectAndExport(): Promise<void> {
 
     const anatomy = det.anatomy;
     cachedStripes = anatomy.stripes;
+    cachedKind = anatomy.kind;
     // Фон опционален: anatomy.background может быть undefined.
     cachedBackground = anatomy.background ? anatomy.background : null;
 
@@ -91,8 +102,8 @@ function recolor(harmony: HarmonyId): void {
         figma.notify(reason);
         return;
     }
-    if (!cachedStripes) {
-        const reason = 'Полоски не собраны. Перевыделите баннер с нужной анатомией';
+    if (!cachedStripes || !cachedKind) {
+        const reason = 'Полоски не собраны. Перевыделите обложку с нужной анатомией';
         figma.notify(reason);
         return;
     }
@@ -100,19 +111,33 @@ function recolor(harmony: HarmonyId): void {
     const seed = hashPalette(cachedPalette);
     const rng = mulberry32(seed);
 
+    // baseMap по типу обложки (desktop: 11 элементов `mix`; mobile: 6 элементов).
+    const baseMap = cachedKind === 'mobile' ? BASE_MAP_MOBILE : BASE_MAP_DESKTOP;
+
     // Читаем актуальные стопы на момент перекраски и строим модель ядра.
     const stripeMap = buildStripeMap(cachedStripes);
-    const recolored = applyHarmony(harmony, cachedPalette, stripeMap, rng, { baseMap: BASE_MAP });
+    const recolored = applyHarmony(harmony, cachedPalette, stripeMap, rng, { baseMap });
 
     writeStops(cachedStripes, recolored);
 
-    // Ретинт фонового градиента под доминанту палитры (palette[0]).
+    // Ретинт фона под доминанту палитры (palette[0]).
     // Best-effort: если фона нет — молча пропускаем (полоски уже перекрашены).
     if (cachedBackground && cachedPalette.length > 0) {
         const dominant = cachedPalette[0];
-        const bgStops = readGradientStops(cachedBackground.node, cachedBackground.fillIndex);
-        const retinted = retintBackground(dominant, bgStops);
-        writeGradientStops(cachedBackground.node, cachedBackground.fillIndex, retinted);
+        if (cachedBackground.kind === 'gradient') {
+            // Десктоп: один градиентный фон корня.
+            const bg = cachedBackground.target;
+            const bgStops = readGradientStops(bg.node, bg.fillIndex);
+            const retinted = retintBackground(dominant, bgStops);
+            writeGradientStops(bg.node, bg.fillIndex, retinted);
+        } else {
+            // Мобайл: список SOLID-таргетов (корень + Image + Color).
+            for (const t of cachedBackground.targets) {
+                const solid = readSolidColor(t.node, t.fillIndex);
+                const retinted = retintSolid(dominant, solid);
+                writeSolidColor(t.node, t.fillIndex, retinted);
+            }
+        }
     }
 
     figma.notify('Готово');
