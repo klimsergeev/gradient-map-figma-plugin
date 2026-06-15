@@ -28,7 +28,7 @@ const statusEl = document.getElementById('status') as HTMLDivElement;
 // Линк на оригинальный компонент в файле «Granit UI» (другой файл, не песочница).
 // Сообщения, где упоминается компонент, содержат COMPONENT_LABEL как подстроку
 // (приходят из main/adapter.ts) — на UI-стороне подменяем этот токен на <a>.
-const COMPONENT_LABEL = '«Cover / Desktop cover»';
+const COMPONENT_LABEL = 'обложку Ticketland (desktop или mobile)';
 const COMPONENT_URL =
     'https://www.figma.com/design/rYtZ44pDhD9GlMIe5iIWqM/%F0%9F%97%BF-Granit-UI?node-id=4013-136';
 
