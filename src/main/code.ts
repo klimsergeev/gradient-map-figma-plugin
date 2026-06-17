@@ -6,14 +6,13 @@ import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
 import { applyHarmony } from '../core/harmonies/index.js';
 import { hashPalette, mulberry32, DISTRIBUTIONS } from '../core/color-utils.js';
 import { retintBackground } from '../core/background.js';
-import { retintSolid } from '../core/solid.js';
+import { darkestStopColor } from '../core/dark-tint.js';
 import {
     detectTarget,
     buildStripeMap,
     writeStops,
     readGradientStops,
     writeGradientStops,
-    readSolidColor,
     writeSolidColor,
     type StripeNode,
     type BackgroundPlan,
@@ -22,8 +21,8 @@ import {
 // baseMap по типу обложки.
 // Десктоп — `mix` (11 элементов, CLAUDE.md «Distribution убран»).
 const BASE_MAP_DESKTOP = DISTRIBUTIONS.mix.map;
-// Мобайл — дефолт `[0,1,2,3,4,0]` (6 элементов; раскладку цвет→полоска
-// дизайнер может уточнить позже, см. plan-mobile-cover-anatomy.md).
+// Мобайл — дефолт `[0,1,2,3,4,0]` (6 элементов; раскладку цвет→стоп «BG»
+// дизайнер может уточнить позже, см. plan-mobile-update.md).
 const BASE_MAP_MOBILE: readonly number[] = [0, 1, 2, 3, 4, 0];
 
 /** Типобезопасная отправка сообщения в UI. */
@@ -120,22 +119,29 @@ function recolor(harmony: HarmonyId): void {
 
     writeStops(cachedStripes, recolored);
 
-    // Ретинт фона под доминанту палитры (palette[0]).
-    // Best-effort: если фона нет — молча пропускаем (полоски уже перекрашены).
-    if (cachedBackground && cachedPalette.length > 0) {
-        const dominant = cachedPalette[0];
+    // Ретинт фона. Best-effort: если фона нет — молча пропускаем (полоски уже
+    // перекрашены).
+    if (cachedBackground) {
         if (cachedBackground.kind === 'gradient') {
-            // Десктоп: один градиентный фон корня.
-            const bg = cachedBackground.target;
-            const bgStops = readGradientStops(bg.node, bg.fillIndex);
-            const retinted = retintBackground(dominant, bgStops);
-            writeGradientStops(bg.node, bg.fillIndex, retinted);
+            // Десктоп: один градиентный фон корня — ретинт под доминанту палитры
+            // (palette[0]). Требует непустую палитру (для dominant).
+            if (cachedPalette.length > 0) {
+                const dominant = cachedPalette[0];
+                const bg = cachedBackground.target;
+                const bgStops = readGradientStops(bg.node, bg.fillIndex);
+                const retinted = retintBackground(dominant, bgStops);
+                writeGradientStops(bg.node, bg.fillIndex, retinted);
+            }
         } else {
-            // Мобайл: список SOLID-таргетов (корень + Image + Color).
+            // Мобайл: все 5 SOLID-таргетов (корень + «Branding» + 3 солида диммеров)
+            // красим в ОДИН цвет — самый тёмный стоп уже перекрашенных градиентов
+            // «BG». Так все зоны фона получают единый тёмный тон (= тёмный край
+            // заливки), а не каждый свою светлоту. dark — rgb 0..255 → /255 → 0..1.
+            const dark = darkestStopColor(recolored);
+            const darkSolid = { r: dark.r / 255, g: dark.g / 255, b: dark.b / 255 };
+
             for (const t of cachedBackground.targets) {
-                const solid = readSolidColor(t.node, t.fillIndex);
-                const retinted = retintSolid(dominant, solid);
-                writeSolidColor(t.node, t.fillIndex, retinted);
+                writeSolidColor(t.node, t.fillIndex, darkSolid);
             }
         }
     }
