@@ -207,7 +207,7 @@ function directChildByName(node: SceneNode, name: string): SceneNode | null {
  * ненадёжен — детектим по анатомии. Делегирует нативному `findAll` (обходит только
  * потомков; корень-обложка диммером не бывает).
  */
-function findDimmerContainers(root: ContainerNode): SceneNode[] {
+export function findDimmerContainers(root: ContainerNode): SceneNode[] {
     return root.findAll(
         (n) =>
             'children' in n &&
@@ -439,7 +439,7 @@ function pushSolidTarget(node: SceneNode, out: SolidTarget[]): void {
  * «первый SOLID вслепую». Best-effort: нет «Color» с видимым SOLID — молча
  * пропускаем (детекция не падает).
  */
-function pushDimmerColor(dimmer: SceneNode, out: SolidTarget[]): void {
+export function pushDimmerColor(dimmer: SceneNode, out: SolidTarget[]): void {
     const color = directChildByName(dimmer, MOBILE_DIMMER_COLOR_NAME);
     if (!color || !hasReadableFills(color)) return;
     const fillIndex = firstSolidFillIndex(color.fills);
