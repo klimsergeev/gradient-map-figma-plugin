@@ -80,9 +80,18 @@ async function detectAndExport(): Promise<void> {
     cachedBackground = anatomy.background ? anatomy.background : null;
 
     // Экспорт отрисованного изображения (с кропом/трансформом) в PNG.
+    // Нормализуем ширину до 1024 (constraint WIDTH): у десктопной и мобильной
+    // обложек тот же imageHash и identity-трансформ — различалось лишь разрешение
+    // экспорта (desktop ~1026px vs mobile ~360px), из-за чего ColorThief квантовал
+    // палитру по-разному. Фиксированная ширина → консистентная палитра для обоих
+    // kind (общий путь экспорта, kind не различаем; см. plan-plugin-update.md).
+    const exportSettings: ExportSettingsImage = {
+        format: 'PNG',
+        constraint: { type: 'WIDTH', value: 1024 },
+    };
     let bytes: Uint8Array;
     try {
-        bytes = await anatomy.imageNode.exportAsync({ format: 'PNG' });
+        bytes = await anatomy.imageNode.exportAsync(exportSettings);
     } catch (err) {
         const reason = `Не удалось экспортировать изображение: ${err instanceof Error ? err.message : String(err)}`;
         postToUI({ type: 'ERROR', message: reason });

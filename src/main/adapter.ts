@@ -12,8 +12,9 @@
 //     content» (IMAGE fill, imageHash !== null) + опц. фон-градиент корня.
 //   - MOBILE: контейнер «Branding»/«Branding foreground» → группа «BG» → gradient-fill
 //     ноды (ровно 6, по порядку детей; маски диммеров вне «BG», исключаются) +
-//     «Image content» (тот же) + SOLID-фон-таргеты (корень + «Branding» + солиды
-//     ВСЕХ групп «Dimmer» в поддереве, обычно 3: 1 под «Image», 2 в «Branding»).
+//     «Image content» (тот же) + SOLID-фон-таргеты (корень + «Branding» + ребёнок
+//     «Color» ВСЕХ диммер-контейнеров поддерева — структурно по детям «Mask»+«Color»,
+//     обычно 3: 1 под «Image», 2 в «Branding»).
 //   - имя/key самой ноды и её мастер-компонента НЕ участвуют в матчинге.
 //   - Провал ОБЕИХ веток → обобщённая reason «не похоже ни на desktop-, ни на
 //     mobile-обложку». noImage пробрасывается как раньше.
@@ -36,11 +37,16 @@ const BRANDING_FG_NAME = 'Branding foreground'; // десктоп
 const IMAGE_CONTENT_NAME = 'Image content'; // оба kind (источник палитры)
 const EXPECTED_STRIPES = 11; // десктоп
 
-// Мобильные анкеры (новая анатомия, рантайм-дамп инстанса `4409:646`,
-// см. plan-mobile-update.md). Имена ВНУТРИ ноды — стабильны.
+// Мобильные анкеры (новая анатомия, рантайм-дамп инстанса `4287:2440`,
+// см. plan-plugin-update.md). Имена ВНУТРИ ноды — стабильны.
 const MOBILE_BRANDING_NAMES = ['Branding', 'Branding foreground']; // устойчивый детект контейнера
 const MOBILE_BG_NAME = 'BG'; // группа с ровно 6 перекрашиваемыми градиентами (стопы)
-const MOBILE_DIMMER_NAME = 'Dimmer'; // GROUP-диммер (свой SOLID не несёт; солид у ребёнка «Color»)
+// Диммер детектится СТРУКТУРНО (не по имени): контейнер с прямыми детьми «Mask»
+// И «Color». Имена самих диммеров разошлись мастер↔инстанс (`Mask group`,
+// `Dimmer`, `Dimmer`) — поиск по имени пропускал бы диммер над фото. Таргет
+// перекраски — ребёнок «Color» (SOLID).
+const MOBILE_DIMMER_MASK_NAME = 'Mask'; // прямой ребёнок диммера (альфа-фейд, НЕ таргет)
+const MOBILE_DIMMER_COLOR_NAME = 'Color'; // прямой ребёнок диммера (SOLID — таргет перекраски)
 const EXPECTED_LINES = 6; // мобильные стопы-градиенты в «BG»
 
 // Человекочитаемая подсказка-якорь в текстах notify (НЕ участвует в матчинге).
@@ -185,14 +191,29 @@ function findByName(root: SceneNode, name: string): SceneNode | null {
     return null;
 }
 
+/** Первый прямой ребёнок ноды с данным именем, либо null. */
+function directChildByName(node: SceneNode, name: string): SceneNode | null {
+    if (!('children' in node)) return null;
+    for (const child of node.children) {
+        if (child.name === name) return child;
+    }
+    return null;
+}
+
 /**
- * Все ноды поддерева с данным именем (для диммеров: их несколько и они одноимённы).
- * Делегирует нативному `ChildrenMixin.findAll` (доступен под documentAccess
- * dynamic-page, быстрее ручной рекурсии). `findAll` обходит ТОЛЬКО потомков (корень
- * не включается) — для наших целей корень-обложка диммером не бывает.
+ * Диммер-контейнеры поддерева — СТРУКТУРНО (без имени самого диммера): контейнер,
+ * среди прямых детей которого есть нода «Mask» И нода «Color». Имена диммеров
+ * разошлись мастер↔инстанс (`Mask group`, `Dimmer`, `Dimmer`), поэтому набор имён
+ * ненадёжен — детектим по анатомии. Делегирует нативному `findAll` (обходит только
+ * потомков; корень-обложка диммером не бывает).
  */
-function findAllByName(root: ContainerNode, name: string): SceneNode[] {
-    return root.findAll((n) => n.name === name);
+function findDimmerContainers(root: ContainerNode): SceneNode[] {
+    return root.findAll(
+        (n) =>
+            'children' in n &&
+            directChildByName(n, MOBILE_DIMMER_MASK_NAME) !== null &&
+            directChildByName(n, MOBILE_DIMMER_COLOR_NAME) !== null,
+    );
 }
 
 /** Парсит z-индекс из имени вида "279_scale_z1" → 0 (z1→0 … z11→10). null если нет. */
@@ -316,13 +337,14 @@ export function collectAnatomyDesktop(root: ContainerNode): AnatomyResult {
  * + 5 SOLID-фон-таргетов.
  *
  * SOLID-таргеты собираются СТРУКТУРНО (не по цвету — после перекраски бордовый
- * исчезает). В консистентной анатомии (инстанс `4411:844`) все три диммера —
- * GROUP с именем «Dimmer» (1 под «Image», 2 в «Branding»), у каждого SOLID-ребёнок
- * «Color». Поэтому:
+ * исчезает; и не по имени диммера — оно разошлось мастер↔инстанс). Диммер =
+ * контейнер с прямыми детьми «Mask» И «Color» (рантайм-дамп `4287:2440`: 3 шт. —
+ * `Mask group` под «Image» + 2× `Dimmer` в «Branding»); таргет каждого — его
+ * ребёнок «Color» (SOLID). Поэтому:
  *   1) корень (свой SOLID fill);
  *   2) «Branding» (свой SOLID fill);
- *   3) ВСЕ ноды «Dimmer» в поддереве → SOLID-ребёнок каждой (обычно 3 шт.).
- * Все — best-effort: нет таргета → пропуск, детекция не падает. Если «Dimmer»-групп
+ *   3) ВСЕ диммер-контейнеры поддерева → их ребёнок «Color» (обычно 3 шт.).
+ * Все — best-effort: нет таргета → пропуск, детекция не падает. Если диммеров
  * найдено не 3 — НЕ падаем (красим столько, сколько есть).
  *
  * Порядок стопов — по обходу детей «BG» (НЕ по `_z`); zIndex получает порядковый
@@ -343,7 +365,7 @@ export function collectAnatomyMobile(root: ContainerNode): AnatomyResult {
     }
 
     // 2) Группа «BG» внутри «Branding» — носитель ровно 6 стопов-градиентов.
-    //    Сбор ограничен «BG» → маски диммеров (top/bottom, вне «BG») исключаются.
+    //    Сбор ограничен «BG» → маски диммеров (вне «BG») исключаются.
     const bg = findByName(branding, MOBILE_BG_NAME);
     if (!bg) {
         return { ok: false, reason: `Не найдена группа «${MOBILE_BG_NAME}» внутри «${branding.name}». Структура мобильной обложки не та` };
@@ -371,11 +393,11 @@ export function collectAnatomyMobile(root: ContainerNode): AnatomyResult {
     const targets: SolidTarget[] = [];
     pushSolidTarget(root, targets); // 1) корень
     pushSolidTarget(branding, targets); // 2) «Branding»
-    // 3) ВСЕ группы «Dimmer» в поддереве (1 под «Image», 2 в «Branding») →
-    //    SOLID-ребёнок каждой. В консистентной анатомии диммеры одноимённы —
-    //    собираем все совпадения, не падаем при ≠3.
-    for (const dimmer of findAllByName(root, MOBILE_DIMMER_NAME)) {
-        pushSolidChild(dimmer, targets);
+    // 3) ВСЕ диммер-контейнеры поддерева (Mask+Color; 1 под «Image», 2 в
+    //    «Branding») → их ребёнок «Color» (SOLID). Детект структурный — имена
+    //    диммеров разошлись мастер↔инстанс. Собираем все, не падаем при ≠3.
+    for (const dimmer of findDimmerContainers(root)) {
+        pushDimmerColor(dimmer, targets);
     }
 
     const background: BackgroundPlan = { kind: 'solid', targets };
@@ -411,20 +433,18 @@ function pushSolidTarget(node: SceneNode, out: SolidTarget[]): void {
 }
 
 /**
- * Добавляет SOLID-таргет ПЕРВОГО прямого ребёнка `parent` с видимым SOLID fill.
- * Для диммеров: сам диммер — GROUP (свой SOLID не несёт), цвет лежит на его
- * SOLID-дочерней ноде («Dimmer»/«Color»). Best-effort: нет такого ребёнка —
- * молча пропускаем (детекция не падает).
+ * Добавляет SOLID-таргет ребёнка «Color» диммер-контейнера. Диммер — FRAME/GROUP
+ * (свой SOLID не несёт), цвет лежит на его SOLID-ребёнке «Color» (у соседа «Mask»
+ * — GRADIENT-альфа, его не трогаем). Целимся по имени «Color» надёжнее, чем
+ * «первый SOLID вслепую». Best-effort: нет «Color» с видимым SOLID — молча
+ * пропускаем (детекция не падает).
  */
-function pushSolidChild(parent: SceneNode, out: SolidTarget[]): void {
-    if (!('children' in parent)) return;
-    for (const child of parent.children) {
-        if (!hasReadableFills(child)) continue;
-        const fillIndex = firstSolidFillIndex(child.fills);
-        if (fillIndex >= 0) {
-            out.push({ node: child, fillIndex });
-            return;
-        }
+function pushDimmerColor(dimmer: SceneNode, out: SolidTarget[]): void {
+    const color = directChildByName(dimmer, MOBILE_DIMMER_COLOR_NAME);
+    if (!color || !hasReadableFills(color)) return;
+    const fillIndex = firstSolidFillIndex(color.fills);
+    if (fillIndex >= 0) {
+        out.push({ node: color, fillIndex });
     }
 }
 
