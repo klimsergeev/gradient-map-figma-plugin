@@ -10,9 +10,10 @@
 //   - DESKTOP: слой «Branding foreground» с ровно 11 прямыми детьми-полосками
 //     `_z1…_z11` (видимый GRADIENT_* fill, упорядочены по `_z<N>`) + «Image
 //     content» (IMAGE fill, imageHash !== null) + опц. фон-градиент корня.
-//   - MOBILE: контейнер «Branding»/«Branding foreground» → gradient-fill ноды
-//     (ровно 6, по порядку детей) + «Image content» (тот же) + SOLID-фон-таргеты
-//     (корень + «Image» + «Color»).
+//   - MOBILE: контейнер «Branding»/«Branding foreground» → группа «BG» → gradient-fill
+//     ноды (ровно 6, по порядку детей; маски диммеров вне «BG», исключаются) +
+//     «Image content» (тот же) + SOLID-фон-таргеты (корень + «Branding» + солиды
+//     ВСЕХ групп «Dimmer» в поддереве, обычно 3: 1 под «Image», 2 в «Branding»).
 //   - имя/key самой ноды и её мастер-компонента НЕ участвуют в матчинге.
 //   - Провал ОБЕИХ веток → обобщённая reason «не похоже ни на desktop-, ни на
 //     mobile-обложку». noImage пробрасывается как раньше.
@@ -22,18 +23,25 @@
 // Figma ColorStop.color = { r,g,b,a } в 0..1 → конвертируем ×255 при чтении, ÷255 при записи.
 
 import type { StripeEntry, Stop } from '../core/harmonies/index.js';
-import type { SolidColor } from '../core/solid.js';
+
+/** Цвет SOLID-заливки Figma: каналы 0..1 (был в src/core/solid.ts, удалён). */
+export interface SolidColor {
+    r: number;
+    g: number;
+    b: number;
+}
 
 // Анкеры (значение-в-значение). Имена ВНУТРИ ноды — стабильны.
 const BRANDING_FG_NAME = 'Branding foreground'; // десктоп
 const IMAGE_CONTENT_NAME = 'Image content'; // оба kind (источник палитры)
 const EXPECTED_STRIPES = 11; // десктоп
 
-// Мобильные анкеры (discovery 2026-06-15, см. plan-mobile-cover-anatomy.md).
+// Мобильные анкеры (новая анатомия, рантайм-дамп инстанса `4409:646`,
+// см. plan-mobile-update.md). Имена ВНУТРИ ноды — стабильны.
 const MOBILE_BRANDING_NAMES = ['Branding', 'Branding foreground']; // устойчивый детект контейнера
-const MOBILE_IMAGE_FRAME_NAME = 'Image'; // SOLID-фон-таргет
-const MOBILE_COLOR_NAME = 'Color'; // SOLID-фейд-таргет
-const EXPECTED_LINES = 6; // мобильные полоски `Line`
+const MOBILE_BG_NAME = 'BG'; // группа с ровно 6 перекрашиваемыми градиентами (стопы)
+const MOBILE_DIMMER_NAME = 'Dimmer'; // GROUP-диммер (свой SOLID не несёт; солид у ребёнка «Color»)
+const EXPECTED_LINES = 6; // мобильные стопы-градиенты в «BG»
 
 // Человекочитаемая подсказка-якорь в текстах notify (НЕ участвует в матчинге).
 // Дословно совпадает с COMPONENT_LABEL в src/ui/ui.ts — UI подменяет этот токен
@@ -177,6 +185,16 @@ function findByName(root: SceneNode, name: string): SceneNode | null {
     return null;
 }
 
+/**
+ * Все ноды поддерева с данным именем (для диммеров: их несколько и они одноимённы).
+ * Делегирует нативному `ChildrenMixin.findAll` (доступен под documentAccess
+ * dynamic-page, быстрее ручной рекурсии). `findAll` обходит ТОЛЬКО потомков (корень
+ * не включается) — для наших целей корень-обложка диммером не бывает.
+ */
+function findAllByName(root: ContainerNode, name: string): SceneNode[] {
+    return root.findAll((n) => n.name === name);
+}
+
 /** Парсит z-индекс из имени вида "279_scale_z1" → 0 (z1→0 … z11→10). null если нет. */
 function parseZIndex(name: string): number | null {
     const m = /_z(\d+)\b/.exec(name);
@@ -292,36 +310,55 @@ export function collectAnatomyDesktop(root: ContainerNode): AnatomyResult {
 }
 
 /**
- * МОБАЙЛ: контейнер «Branding»/«Branding foreground» → gradient-fill ноды (ровно
- * 6, в порядке детей; маска фейда исключается т.к. она вне «Branding») + слой
- * «Image content» + SOLID-фон-таргеты (корень + «Image» + «Color», best-effort).
+ * МОБАЙЛ (новая анатомия, инстанс `4409:646`): контейнер «Branding»/«Branding
+ * foreground» → группа «BG» → gradient-fill ноды (ровно 6, в порядке детей «BG»;
+ * маски диммеров — вне «BG», поэтому естественно исключены) + слой «Image content»
+ * + 5 SOLID-фон-таргетов.
  *
- * Порядок полосок — по обходу дерева внутри «Branding» (НЕ по `_z`); zIndex
- * получает порядковый 0..5 (поле переиспользуется buildStripeMap/writeStops).
+ * SOLID-таргеты собираются СТРУКТУРНО (не по цвету — после перекраски бордовый
+ * исчезает). В консистентной анатомии (инстанс `4411:844`) все три диммера —
+ * GROUP с именем «Dimmer» (1 под «Image», 2 в «Branding»), у каждого SOLID-ребёнок
+ * «Color». Поэтому:
+ *   1) корень (свой SOLID fill);
+ *   2) «Branding» (свой SOLID fill);
+ *   3) ВСЕ ноды «Dimmer» в поддереве → SOLID-ребёнок каждой (обычно 3 шт.).
+ * Все — best-effort: нет таргета → пропуск, детекция не падает. Если «Dimmer»-групп
+ * найдено не 3 — НЕ падаем (красим столько, сколько есть).
+ *
+ * Порядок стопов — по обходу детей «BG» (НЕ по `_z`); zIndex получает порядковый
+ * 0..5 (поле переиспользуется buildStripeMap/writeStops).
  */
 export function collectAnatomyMobile(root: ContainerNode): AnatomyResult {
-    // 1) Контейнер полосок (устойчиво по нескольким именам).
+    // 1) Контейнер «Branding» (устойчиво по нескольким именам).
     let branding: SceneNode | null = null;
     for (const name of MOBILE_BRANDING_NAMES) {
         branding = findByName(root, name);
         if (branding) break;
     }
     if (!branding) {
-        return { ok: false, reason: `Не найден контейнер полосок «${MOBILE_BRANDING_NAMES[0]}» внутри выделенной ноды. Структура обложки не та` };
+        return { ok: false, reason: `Не найден контейнер «${MOBILE_BRANDING_NAMES[0]}» внутри выделенной ноды. Структура обложки не та` };
     }
     if (!('children' in branding)) {
-        return { ok: false, reason: `Нода «${branding.name}» не содержит дочерних слоёв-полосок` };
+        return { ok: false, reason: `Нода «${branding.name}» не содержит дочерних слоёв` };
     }
 
-    // 2) Gradient-fill ноды в поддереве «Branding», в порядке обхода.
-    //    Поиск ограничен поддеревом «Branding» → маска фейда (в «Image») исключается.
+    // 2) Группа «BG» внутри «Branding» — носитель ровно 6 стопов-градиентов.
+    //    Сбор ограничен «BG» → маски диммеров (top/bottom, вне «BG») исключаются.
+    const bg = findByName(branding, MOBILE_BG_NAME);
+    if (!bg) {
+        return { ok: false, reason: `Не найдена группа «${MOBILE_BG_NAME}» внутри «${branding.name}». Структура мобильной обложки не та` };
+    }
+    if (!('children' in bg)) {
+        return { ok: false, reason: `Группа «${MOBILE_BG_NAME}» не содержит дочерних слоёв-градиентов` };
+    }
+
     const stripes: StripeNode[] = [];
-    collectGradientStripes(branding, stripes);
+    collectGradientStripes(bg, stripes);
 
     if (stripes.length !== EXPECTED_LINES) {
         return {
             ok: false,
-            reason: `Найдено ${stripes.length} полосок (с GRADIENT-фоном) вместо ${EXPECTED_LINES} внутри «${branding.name}». Структура мобильной обложки не та`,
+            reason: `Найдено ${stripes.length} полосок (с GRADIENT-фоном) вместо ${EXPECTED_LINES} внутри группы «${MOBILE_BG_NAME}». Структура мобильной обложки не та`,
         };
     }
 
@@ -330,14 +367,16 @@ export function collectAnatomyMobile(root: ContainerNode): AnatomyResult {
     if (!img.ok) return img;
     const imageNode = img.imageNode;
 
-    // 4) SOLID-фон-таргеты: корень + «Image» + «Color» (детект по идентичности нод,
-    //    НЕ по цвету). Best-effort: нет видимого SOLID fill — пропускаем таргет.
+    // 4) SOLID-фон-таргеты (структурная навигация, best-effort).
     const targets: SolidTarget[] = [];
-    pushSolidTarget(root, targets);
-    const imageFrame = findByName(root, MOBILE_IMAGE_FRAME_NAME);
-    if (imageFrame) pushSolidTarget(imageFrame, targets);
-    const colorNode = findByName(root, MOBILE_COLOR_NAME);
-    if (colorNode) pushSolidTarget(colorNode, targets);
+    pushSolidTarget(root, targets); // 1) корень
+    pushSolidTarget(branding, targets); // 2) «Branding»
+    // 3) ВСЕ группы «Dimmer» в поддереве (1 под «Image», 2 в «Branding») →
+    //    SOLID-ребёнок каждой. В консистентной анатомии диммеры одноимённы —
+    //    собираем все совпадения, не падаем при ≠3.
+    for (const dimmer of findAllByName(root, MOBILE_DIMMER_NAME)) {
+        pushSolidChild(dimmer, targets);
+    }
 
     const background: BackgroundPlan = { kind: 'solid', targets };
 
@@ -368,6 +407,24 @@ function pushSolidTarget(node: SceneNode, out: SolidTarget[]): void {
     const fillIndex = firstSolidFillIndex(node.fills);
     if (fillIndex >= 0) {
         out.push({ node, fillIndex });
+    }
+}
+
+/**
+ * Добавляет SOLID-таргет ПЕРВОГО прямого ребёнка `parent` с видимым SOLID fill.
+ * Для диммеров: сам диммер — GROUP (свой SOLID не несёт), цвет лежит на его
+ * SOLID-дочерней ноде («Dimmer»/«Color»). Best-effort: нет такого ребёнка —
+ * молча пропускаем (детекция не падает).
+ */
+function pushSolidChild(parent: SceneNode, out: SolidTarget[]): void {
+    if (!('children' in parent)) return;
+    for (const child of parent.children) {
+        if (!hasReadableFills(child)) continue;
+        const fillIndex = firstSolidFillIndex(child.fills);
+        if (fillIndex >= 0) {
+            out.push({ node: child, fillIndex });
+            return;
+        }
     }
 }
 
@@ -454,13 +511,7 @@ export function writeStops(stripes: StripeNode[], recolored: StripeEntry[]): voi
     }
 }
 
-// ── Чтение/запись SOLID fill (мобильный фон) ──────────────────────────────────
-
-/** Читает цвет SOLID fill ноды по индексу (Figma 0..1, без opacity). */
-export function readSolidColor(node: SceneNode & GeometryMixin, fillIndex: number): SolidColor {
-    const paint = (node.fills as readonly Paint[])[fillIndex] as SolidPaint;
-    return { r: paint.color.r, g: paint.color.g, b: paint.color.b };
-}
+// ── Запись SOLID fill (мобильный фон) ─────────────────────────────────────────
 
 /**
  * Иммутабельная запись нового цвета в SOLID fill ноды по индексу:
