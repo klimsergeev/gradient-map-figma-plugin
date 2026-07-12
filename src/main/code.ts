@@ -59,7 +59,8 @@ function resetCache(): void {
 // ── Детекция + сбор анатомии + экспорт пикселей ───────────────────────────────
 /**
  * Структурная детекция цели (по анатомии), экспорт изображения в PNG и
- * отправка байтов в UI. Любой отказ — figma.notify + сообщение в UI + ранний выход.
+ * отправка байтов в UI. Любой отказ — сообщение только в UI-панель (postToUI
+ * ERROR/NO_IMAGE), без тоста figma.notify, + ранний выход.
  * Детекция синхронная: getMainComponentAsync удалён, async-ожиданий нет.
  */
 async function detectAndExport(): Promise<void> {
@@ -67,7 +68,6 @@ async function detectAndExport(): Promise<void> {
 
     const det = detectTarget();
     if (!det.ok) {
-        figma.notify(det.reason);
         // Отсутствие изображения — отдельное состояние UI (NO_IMAGE).
         postToUI(det.noImage ? { type: 'NO_IMAGE' } : { type: 'ERROR', message: det.reason });
         return;
@@ -85,7 +85,6 @@ async function detectAndExport(): Promise<void> {
         bytes = await anatomy.imageNode.exportAsync({ format: 'PNG' });
     } catch (err) {
         const reason = `Не удалось экспортировать изображение: ${err instanceof Error ? err.message : String(err)}`;
-        figma.notify(reason);
         postToUI({ type: 'ERROR', message: reason });
         return;
     }
