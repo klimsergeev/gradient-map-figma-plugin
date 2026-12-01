@@ -1,15 +1,22 @@
 // Ядро: ретинт фонового градиента десктопной обложки.
 //
 // Фон корневой ноды — это НЕ гармония, а прямой ретинт: для каждого стопа
-// сохраняем position и a, светлоту L берём из ИСХОДНОГО стопа (форма ramp
-// сохраняется точно), а оттенок H и насыщенность S подменяем на значения
-// доминирующего цвета палитры (palette[0]). Детерминированно: зависит только
-// от доминанты, без RNG/jitter.
+// сохраняем position и a, оттенок H и насыщенность S подменяем на значения
+// доминирующего цвета палитры (palette[0]), а светлоту сдвигаем на общую
+// величину: shift = 0.5 × (L доминанты − MASTER_BG_MEAN_L). Сдвиг единый для
+// всех стопов, поэтому форма ramp (перепад светлоты между стопами) сохраняется.
+// Сам сдвиг клампится так, чтобы тёмный край ramp был не темнее BG_DARK_MIN_L,
+// а светлый — не светлее BG_LIGHT_MAX_L. Детерминированно: зависит только от
+// доминанты, без RNG/jitter.
 //
-// Отличие от полосок (clampSL s:45..90/l:25..65) — здесь L/S БЕЗ клампа
-// (осознанно: кламп исказил бы перепад светлоты фона). Нормализация s/l к 0..100
-// внутри hslToRgb — это не кламп диапазона значений, а защита от выхода
-// за границы модели; форму ramp она не искажает.
+// Идемпотентность: на вход приходят ТЕКУЩИЕ стопы инстанса, после первой
+// перекраски уже сдвинутые. Исходный ramp восстанавливается из формы:
+// L_orig = L − mean(L) + MASTER_BG_MEAN_L, поэтому повторная перекраска той же
+// палитрой даёт тот же результат.
+//
+// Отличие от полосок (clampSL s:45..90/l:25..65) — здесь L/S стопов БЕЗ клампа
+// (осознанно: кламп исказил бы перепад светлоты фона); ограничивается только
+// величина сдвига.
 //
 // Грейскейл-фолбэк (No image): palette[0] серый (S≈0) → hslToRgb даёт серый
 // независимо от H → фон ретинтится в серый ramp. Отдельной ветки не нужно.
@@ -17,24 +24,35 @@
 import { hexToHsl, rgbToHsl, hslToRgb } from './color-utils.js';
 import type { Stop } from './harmonies/index.js';
 
+// Средняя светлота стопов фона мастер-компонента (#640F2A L≈22.5, #DA4126 L≈50.2).
+// Обновить, если в мастере поменяются цвета фона.
+export const MASTER_BG_MEAN_L = 36.4;
+export const BG_SHIFT_FACTOR = 0.5;
+export const BG_DARK_MIN_L = 28;
+export const BG_LIGHT_MAX_L = 80;
+
 /**
  * Ретинт фонового градиента под доминанту палитры.
  * @param dominantHex доминирующий цвет (palette[0], hex с `#` или без).
- * @param stops стопы фонового GRADIENT-fill (модель ядра, rgb 0..255).
- * @returns НОВЫЙ массив стопов: position/a исходные, L исходная, H/S из доминанты.
- *          Вход не мутируется.
+ * @param stops текущие стопы фонового GRADIENT-fill (модель ядра, rgb 0..255).
+ * @returns НОВЫЙ массив стопов: position/a исходные, L = исходный ramp + сдвиг,
+ *          H/S из доминанты. Вход не мутируется.
  */
 export function retintBackground(dominantHex: string, stops: Stop[]): Stop[] {
     const dom = hexToHsl(dominantHex); // { h, s, l }
-    return stops.map((stop) => {
-        // L берём из исходного стопа (сохраняем перепад тёмное→светлое).
-        const { l: Lorig } = rgbToHsl(stop.rgb.r, stop.rgb.g, stop.rgb.b);
-        // H и S — от доминанты, без клампа.
-        const rgb = hslToRgb(dom.h, dom.s, Lorig);
-        return {
-            position: stop.position, // сохраняем
-            rgb,
-            a: stop.a, // сохраняем
-        };
-    });
+    const ls = stops.map((s) => rgbToHsl(s.rgb.r, s.rgb.g, s.rgb.b).l);
+    const mean = ls.reduce((sum, l) => sum + l, 0) / ls.length;
+    // Исходный ramp мастера, восстановленный из формы текущих стопов. Отклонение
+    // от среднего округляется до целого L: квантование rgb до 0..255 сдвигает L
+    // на доли единицы, и без округления повтор давал бы расхождение на 1 в канале.
+    const origLs = ls.map((l) => Math.round(l - mean) + MASTER_BG_MEAN_L);
+    const minShift = BG_DARK_MIN_L - Math.min(...origLs);
+    const maxShift = BG_LIGHT_MAX_L - Math.max(...origLs);
+    const rawShift = BG_SHIFT_FACTOR * (dom.l - MASTER_BG_MEAN_L);
+    const shift = Math.max(minShift, Math.min(maxShift, rawShift));
+    return stops.map((stop, i) => ({
+        position: stop.position, // сохраняем
+        rgb: hslToRgb(dom.h, dom.s, origLs[i] + shift),
+        a: stop.a, // сохраняем
+    }));
 }

@@ -18,10 +18,10 @@ const swatchesEl = document.getElementById('swatches') as HTMLDivElement;
 const harmonyEl = document.getElementById('harmony') as HTMLDivElement;
 const recolorBtn = document.getElementById('recolor') as HTMLButtonElement;
 
-/** Текущая выбранная гармония из сегмент-контрола (radio-группа). Дефолт — analogous. */
+/** Текущая выбранная гармония из сегмент-контрола (radio-группа). Дефолт — monochromatic. */
 function selectedHarmony(): HarmonyId {
     const checked = harmonyEl.querySelector<HTMLInputElement>('input[name="harmony"]:checked');
-    return (checked?.value as HarmonyId) ?? 'analogous';
+    return (checked?.value as HarmonyId) ?? 'monochromatic';
 }
 const statusEl = document.getElementById('status') as HTMLDivElement;
 
