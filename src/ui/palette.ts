@@ -6,6 +6,12 @@
 //   - passHslFilter (palette.js:121–124)
 //   - добор серым [128,128,128] до 5 и rgbToHex (palette.js:67–69, 134–137)
 //
+// Отличие от исходника: палитра сортируется по population (число пикселей цвета)
+// по убыванию. ColorThief отдаёт порядок по population × объём бокса, и компактный
+// однородный цвет (ровный фон) уходит вниз списка. Сортировка — до фильтра, чтобы
+// взять 5 самых массовых цветов, прошедших фильтр; при равенстве порядок ColorThief
+// сохраняется (sort стабилен).
+//
 // Отличие от исходника: источник пикселей — не <img src>, а байты PNG из main
 // (exportAsync). Превращаем Uint8Array → Blob → ImageBitmap и кормим ColorThief.
 //
@@ -42,7 +48,9 @@ export async function extractPalette(bytes: Uint8Array): Promise<string[]> {
         throw new Error('empty palette');
     }
     // В 3.3.1 элементы — всегда объекты Color; .array() → целые [r,g,b].
-    const raw: Rgb[] = rawRes.map((c) => c.array());
+    const raw: Rgb[] = [...rawRes]
+        .sort((a, b) => b.population - a.population)
+        .map((c) => c.array());
     const filtered = raw.filter(passHslFilter);
     const pick = filtered.length >= 5 ? filtered.slice(0, 5) : raw.slice(0, 5);
     while (pick.length < 5) pick.push([128, 128, 128]); // добор серым (palette.js:68)
