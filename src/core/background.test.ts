@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { retintBackground } from './background.js';
+import {
+    retintBackground,
+    MASTER_BG_MEAN_L,
+    BG_DARK_MIN_L,
+    BG_LIGHT_MAX_L,
+} from './background.js';
 import { hexToHsl, rgbToHsl } from './color-utils.js';
 import type { Stop } from './harmonies/index.js';
 
@@ -19,20 +24,52 @@ const DOMINANT = '#457b9d'; // насыщенный сине-голубой
 const GREY_DOMINANT = '#808080';
 
 describe('retintBackground', () => {
-    it('сохраняет position, a и светлоту L каждого стопа', () => {
+    it('сохраняет position, a и форму ramp; L сдвигается на 0.5 × (L доминанты − M)', () => {
+        // Светлая доминанта (L≈67): сдвиг ≈ +15, внутри границ, без клампа.
+        const light = '#7fb8d8';
         const input = mkBgStops();
-        const out = retintBackground(DOMINANT, input);
+        const out = retintBackground(light, input);
+        const lOf = (s: Stop) => rgbToHsl(s.rgb.r, s.rgb.g, s.rgb.b).l;
+        const expectedShift = 0.5 * (hexToHsl(light).l - MASTER_BG_MEAN_L);
+        const inMean = input.reduce((sum, s) => sum + lOf(s), 0) / input.length;
 
         expect(out.length).toBe(input.length);
         out.forEach((stop, i) => {
             const orig = input[i];
             expect(stop.position).toBe(orig.position);
             expect(stop.a).toBe(orig.a);
-            // L результата ≈ L исходного стопа (форма ramp сохранена).
-            const Lout = rgbToHsl(stop.rgb.r, stop.rgb.g, stop.rgb.b).l;
-            const Lorig = rgbToHsl(orig.rgb.r, orig.rgb.g, orig.rgb.b).l;
-            expect(Math.abs(Lout - Lorig)).toBeLessThan(1.5);
+            // Исходный ramp мастера (среднее = M) + единый сдвиг.
+            const expectedL = lOf(orig) - inMean + MASTER_BG_MEAN_L + expectedShift;
+            expect(Math.abs(lOf(stop) - expectedL)).toBeLessThan(1.5);
         });
+    });
+
+    it('идемпотентность: повторная перекраска той же палитрой даёт те же стопы', () => {
+        const first = retintBackground(DOMINANT, mkBgStops());
+        expect(retintBackground(DOMINANT, first)).toEqual(first);
+        // Фон, уже перекрашенный другой палитрой, приводит к тому же результату.
+        const viaOther = retintBackground('#e0c040', mkBgStops());
+        expect(retintBackground(DOMINANT, viaOther)).toEqual(first);
+        const grey = retintBackground(GREY_DOMINANT, mkBgStops());
+        expect(retintBackground(GREY_DOMINANT, grey)).toEqual(grey);
+    });
+
+    it('границы сдвига: тёмный край не темнее BG_DARK_MIN_L, светлый не светлее BG_LIGHT_MAX_L', () => {
+        const lOf = (s: Stop) => rgbToHsl(s.rgb.r, s.rgb.g, s.rgb.b).l;
+        // Допуск на квантование rgb.
+        const TOL = 0.5;
+        for (const dom of ['#000000', '#0a0a1e', '#ffffff', '#f0f8ff']) {
+            const ls = retintBackground(dom, mkBgStops()).map(lOf);
+            expect(Math.min(...ls)).toBeGreaterThan(BG_DARK_MIN_L - TOL);
+            expect(Math.max(...ls)).toBeLessThan(BG_LIGHT_MAX_L + TOL);
+            // Перепад ramp сохранён и у упёршегося в границу сдвига.
+            const inLs = mkBgStops().map(lOf);
+            const span = Math.max(...inLs) - Math.min(...inLs);
+            expect(Math.abs(Math.max(...ls) - Math.min(...ls) - span)).toBeLessThan(1.5);
+        }
+        // Очень тёмная доминанта упирается в нижнюю границу, очень светлая — в верхнюю.
+        expect(Math.min(...retintBackground('#000000', mkBgStops()).map(lOf))).toBeCloseTo(BG_DARK_MIN_L, 0);
+        expect(Math.max(...retintBackground('#ffffff', mkBgStops()).map(lOf))).toBeCloseTo(BG_LIGHT_MAX_L, 0);
     });
 
     it('hue результата совпадает с hue доминанты (для непустой S)', () => {

@@ -186,13 +186,24 @@
 
         <section class="section">
             <p class="label">Гармония</p>
-            <!-- analogous первым и checked (дефолт). Геометрия диаграмм:
+            <!-- monochromatic первым и checked (дефолт). Геометрия диаграмм:
                  C=13, R=6.6, viewBox 26×26, точка(deg)=(C+R·sin, C−R·cos).
                  id/value = HarmonyId.
                  Чтобы переставить чипы — переставь блоки .chip; id/value не меняй. -->
             <div class="harmony" id="harmony" role="radiogroup" aria-label="Гармония">
                 <div class="chip">
-                    <input class="chip__input" type="radio" name="harmony" id="h-analogous" value="analogous" checked />
+                    <input class="chip__input" type="radio" name="harmony" id="h-monochromatic" value="monochromatic" checked />
+                    <label class="chip__label" for="h-monochromatic" title="Monochromatic — монохромная (один тон, разная светлота)">
+                        <svg viewBox="0 0 26 26" aria-hidden="true">
+                            <line class="stroke" x1="13" y1="6.4" x2="13" y2="19.6" />
+                            <circle class="dot" cx="13" cy="6.4" r="2" />
+                            <circle class="dot" cx="13" cy="13" r="2" />
+                            <circle class="dot" cx="13" cy="19.6" r="2" />
+                        </svg>
+                    </label>
+                </div>
+                <div class="chip">
+                    <input class="chip__input" type="radio" name="harmony" id="h-analogous" value="analogous" />
                     <label class="chip__label" for="h-analogous" title="Analogous — аналоговая (−30°, 0°, +30°)">
                         <svg viewBox="0 0 26 26" aria-hidden="true">
                             <path class="stroke" d="M 9.7 7.28 A 6.6 6.6 0 0 1 16.3 7.28" />
@@ -208,17 +219,6 @@
                         <svg viewBox="0 0 26 26" aria-hidden="true">
                             <line class="stroke" x1="13" y1="6.4" x2="13" y2="19.6" />
                             <circle class="dot" cx="13" cy="6.4" r="2" />
-                            <circle class="dot" cx="13" cy="19.6" r="2" />
-                        </svg>
-                    </label>
-                </div>
-                <div class="chip">
-                    <input class="chip__input" type="radio" name="harmony" id="h-monochromatic" value="monochromatic" />
-                    <label class="chip__label" for="h-monochromatic" title="Monochromatic — монохромная (один тон, разная светлота)">
-                        <svg viewBox="0 0 26 26" aria-hidden="true">
-                            <line class="stroke" x1="13" y1="6.4" x2="13" y2="19.6" />
-                            <circle class="dot" cx="13" cy="6.4" r="2" />
-                            <circle class="dot" cx="13" cy="13" r="2" />
                             <circle class="dot" cx="13" cy="19.6" r="2" />
                         </svg>
                     </label>

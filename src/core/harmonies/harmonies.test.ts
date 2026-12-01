@@ -170,7 +170,7 @@ describe('monochromatic: jitterMode lightness (hue базы не крутитс�
         });
     });
 
-    it('L варьируется внутри 3-stop полоски (lDeltas3 ±20 активны)', () => {
+    it('L варьируется внутри 3-stop полоски (lDeltas3 −8/+20 активны)', () => {
         // 3-stop полоски имеют нечётный index в mkStripeMap (i%2===1).
         const out = applyHarmony('monochromatic', COLOR_PALETTE, mkStripeMap(), rngFor(COLOR_PALETTE), {
             baseMap: DISTRIBUTIONS.mix.map,
@@ -178,7 +178,7 @@ describe('monochromatic: jitterMode lightness (hue базы не крутитс�
         const threeStop = out.find((s) => s.stops.length === 3);
         expect(threeStop).toBeDefined();
         const ls = threeStop!.stops.map((st) => rgbToHsl(st.rgb.r, st.rgb.g, st.rgb.b).l);
-        // Крайние стопы (lDelta ±20) ощутимо различаются по L.
+        // Крайние стопы (lDelta −8 и +20) ощутимо различаются по L.
         const spread = Math.max(...ls) - Math.min(...ls);
         expect(spread).toBeGreaterThan(10);
     });
