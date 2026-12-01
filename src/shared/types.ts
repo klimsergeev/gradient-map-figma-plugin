@@ -4,7 +4,7 @@
 //   ui:   parent.postMessage({ pluginMessage: msg }, '*') / window.onmessage
 //
 // Type-only импорт HarmonyId из ядра — стирается при компиляции, рантайм-зависимости
-// от src/core/ нет (границы задачи 2 соблюдены). Так id гармонии не дублируется.
+// от src/core/ нет. Так id гармонии не дублируется.
 import type { HarmonyId } from '../core/harmonies/index.js';
 
 export type { HarmonyId };
@@ -17,15 +17,15 @@ export type { HarmonyId };
 
 // ── main → UI ──────────────────────────────────────────────────────────────────
 
-/** Заглушка ответа на UI_READY (round-trip задачи 2). Заменится бизнес-логикой. */
-export interface MsgInit {
-    type: 'INIT';
-}
-
-/** Байты PNG слоя-изображения для извлечения палитры в UI (ColorThief). */
+/**
+ * Байты PNG слоя-изображения для извлечения палитры в UI (ColorThief).
+ * `requestId` — номер детекции; UI возвращает его в PALETTE, и main принимает
+ * палитру только от последней детекции (выделение могло смениться).
+ */
 export interface MsgImageBytes {
     type: 'IMAGE_BYTES';
     bytes: Uint8Array;
+    requestId: number;
 }
 
 /** Изображение отсутствует (No image=True / imageHash===null) — UI показывает сообщение. */
@@ -39,7 +39,7 @@ export interface MsgError {
     message: string;
 }
 
-export type MainToUI = MsgInit | MsgImageBytes | MsgNoImage | MsgError;
+export type MainToUI = MsgImageBytes | MsgNoImage | MsgError;
 
 // ── UI → main ────────────────────────────────────────────────────────────────
 
@@ -55,11 +55,12 @@ export interface MsgUiReady {
 export interface MsgPalette {
     type: 'PALETTE';
     palette: string[];
+    requestId: number; // из IMAGE_BYTES, по которому извлечена палитра
 }
 
 /**
  * Запрос на перекраску: выбранная гармония.
- * Палитру main кеширует сам при приёме PALETTE (решение MVP: main хранит палитру),
+ * Палитру main кеширует сам при приёме PALETTE,
  * поэтому в запросе её нет.
  */
 export interface MsgRecolorRequest {

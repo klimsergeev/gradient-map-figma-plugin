@@ -1,5 +1,5 @@
 // UI thread (iframe): браузерная среда (DOM, canvas/ImageBitmap), без Figma API.
-// Задача 6: извлечение палитры (ColorThief) + панель (гармония, кнопка, статус).
+// Извлечение палитры (ColorThief) + панель (гармония, кнопка, статус).
 //
 // Поток данных:
 //   main --IMAGE_BYTES--> [ui] extractPalette --PALETTE--> main (main кеширует)
@@ -35,9 +35,12 @@ const COMPONENT_URL =
 // Палитра живёт в main (он кеширует и хеширует её в seed). UI хранит флаг
 // «есть ли палитра» только чтобы управлять доступностью кнопки.
 let hasPalette = false;
+// Счётчик сообщений от main. Извлечение палитры асинхронно: если за время
+// извлечения пришло новое сообщение (выделение сменилось), результат устарел.
+let mainMessageSeq = 0;
 
 // ── Рендер ──────────────────────────────────────────────────────────────────
-// Правка пользователя (2026-06-13): ошибки показываем тем же серым (--ink-2),
+// Ошибки показываем тем же серым (--ink-2),
 // что и информационные сообщения, — отдельного красного цвета нет. Семантику
 // «это ошибка» несём только в aria (assertive live-region), не в цвете.
 //
@@ -91,17 +94,20 @@ function setPaletteReady(ready: boolean): void {
 }
 
 // ── Обработка извлечения палитры ──────────────────────────────────────────────
-async function handleImageBytes(bytes: Uint8Array): Promise<void> {
+async function handleImageBytes(bytes: Uint8Array, requestId: number): Promise<void> {
+    const mySeq = mainMessageSeq;
     setStatus('Извлекаю палитру…');
     setPaletteReady(false);
     renderSwatches(null);
     try {
         const palette = await extractPalette(bytes); // 5 hex (#rrggbb)
+        if (mySeq !== mainMessageSeq) return; // устарело — панель уже показывает новое выделение
         renderSwatches(palette);
-        postToMain({ type: 'PALETTE', palette });
+        postToMain({ type: 'PALETTE', palette, requestId });
         setPaletteReady(true);
         setStatus('Палитра готова. Выберите гармонию и нажмите «Перекрасить»');
     } catch (err) {
+        if (mySeq !== mainMessageSeq) return;
         renderSwatches(null);
         setPaletteReady(false);
         const reason = err instanceof Error ? err.message : String(err);
@@ -114,13 +120,11 @@ async function handleImageBytes(bytes: Uint8Array): Promise<void> {
 window.onmessage = (event: MessageEvent) => {
     const msg = event.data.pluginMessage as MainToUI | undefined;
     if (!msg) return;
+    mainMessageSeq++;
 
     switch (msg.type) {
-        case 'INIT':
-            // Заглушка round-trip (задача 2). Стартовое состояние UI уже задано в HTML.
-            break;
         case 'IMAGE_BYTES':
-            void handleImageBytes(msg.bytes);
+            void handleImageBytes(msg.bytes, msg.requestId);
             break;
         case 'NO_IMAGE':
             renderSwatches(null);

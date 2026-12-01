@@ -17,15 +17,15 @@
 //     обычно 3: 1 под «Image», 2 в «Branding»).
 //   - имя/key самой ноды и её мастер-компонента НЕ участвуют в матчинге.
 //   - Провал ОБЕИХ веток → обобщённая reason «не похоже ни на desktop-, ни на
-//     mobile-обложку». noImage пробрасывается как раньше.
-//   - Детекция СИНХРОННАЯ (инвариант CLAUDE.md): без await.
+//     mobile-обложку». noImage пробрасывается из той ветки, что нашла изображение.
+//   - Детекция СИНХРОННАЯ: без await.
 //
 // Модель стопа ядра (src/core/harmonies/_rotational.ts): Stop = { position, rgb 0..255, a }.
 // Figma ColorStop.color = { r,g,b,a } в 0..1 → конвертируем ×255 при чтении, ÷255 при записи.
 
 import type { StripeEntry, Stop } from '../core/harmonies/index.js';
 
-/** Цвет SOLID-заливки Figma: каналы 0..1 (был в src/core/solid.ts, удалён). */
+/** Цвет SOLID-заливки Figma: каналы 0..1. */
 export interface SolidColor {
     r: number;
     g: number;
@@ -37,8 +37,7 @@ const BRANDING_FG_NAME = 'Branding foreground'; // десктоп
 const IMAGE_CONTENT_NAME = 'Image content'; // оба kind (источник палитры)
 const EXPECTED_STRIPES = 11; // десктоп
 
-// Мобильные анкеры (новая анатомия, рантайм-дамп инстанса `4287:2440`,
-// см. plan-plugin-update.md). Имена ВНУТРИ ноды — стабильны.
+// Мобильные анкеры (анатомия инстанса `4287:2440`). Имена ВНУТРИ ноды — стабильны.
 const MOBILE_BRANDING_NAMES = ['Branding', 'Branding foreground']; // устойчивый детект контейнера
 const MOBILE_BG_NAME = 'BG'; // группа с ровно 6 перекрашиваемыми градиентами (стопы)
 // Диммер детектится СТРУКТУРНО (не по имени): контейнер с прямыми детьми «Mask»
@@ -49,7 +48,7 @@ const MOBILE_DIMMER_MASK_NAME = 'Mask'; // прямой ребёнок димм�
 const MOBILE_DIMMER_COLOR_NAME = 'Color'; // прямой ребёнок диммера (SOLID — таргет перекраски)
 const EXPECTED_LINES = 6; // мобильные стопы-градиенты в «BG»
 
-// Человекочитаемая подсказка-якорь в текстах notify (НЕ участвует в матчинге).
+// Человекочитаемая подсказка-якорь в текстах отказа (НЕ участвует в матчинге).
 // Дословно совпадает с COMPONENT_LABEL в src/ui/ui.ts — UI подменяет этот токен
 // на ссылку на компоненты Granit UI (desktop + mobile на одной странице).
 const TARGET_HINT = 'обложку Ticketland (desktop или mobile)';
@@ -57,20 +56,14 @@ const TARGET_HINT = 'обложку Ticketland (desktop или mobile)';
 // Любая нода с читаемым массивом детей (корень для обхода анатомии).
 type ContainerNode = SceneNode & ChildrenMixin;
 
-// ── Результаты с явной причиной отказа (для figma.notify + ранний выход) ───────
+// ── Результаты с явной причиной отказа (текст для UI-панели + ранний выход) ────
 
 /**
- * Градиентный фон корневой ноды (десктоп; опционально, best-effort).
- * `node` — корень, но с гарантированно читаемым fills (заполняется только под
- * guard'ом hasReadableFills), поэтому тип сужен до SceneNode & GeometryMixin.
+ * Таргет перекраски фона: нода + индекс её fill (GRADIENT_* у десктопного фона
+ * корня, SOLID у мобильных зон). Заполняется только под guard'ом
+ * hasReadableFills, поэтому тип сужен до SceneNode & GeometryMixin.
  */
-export interface BackgroundTarget {
-    node: SceneNode & GeometryMixin;
-    fillIndex: number;
-}
-
-/** SOLID-таргет фона (мобайл): нода + индекс её видимого SOLID fill. */
-export interface SolidTarget {
+export interface FillTarget {
     node: SceneNode & GeometryMixin;
     fillIndex: number;
 }
@@ -81,8 +74,8 @@ export interface SolidTarget {
  * пустой/отсутствующий target. Мобайл — best-effort список (может быть пустым).
  */
 export type BackgroundPlan =
-    | { kind: 'gradient'; target: BackgroundTarget }
-    | { kind: 'solid'; targets: SolidTarget[] };
+    | { kind: 'gradient'; target: FillTarget }
+    | { kind: 'solid'; targets: FillTarget[] };
 
 export type AnatomyResult =
     | {
@@ -92,7 +85,9 @@ export type AnatomyResult =
           imageNode: SceneNode & GeometryMixin;
           background?: BackgroundPlan;
       }
-    | { ok: false; reason: string; noImage?: boolean };
+    // recognized: анатомия опознана, но не поддерживается — причина конкретная,
+    // detectTarget не подменяет её обобщённой.
+    | { ok: false; reason: string; noImage?: boolean; recognized?: boolean };
 
 export type DetectResult =
     | { ok: true; target: ContainerNode; anatomy: Extract<AnatomyResult, { ok: true }> }
@@ -147,6 +142,9 @@ export function detectTarget(): DetectResult {
     if (desktop.noImage) {
         return { ok: false, reason: desktop.reason, noImage: true };
     }
+    if (desktop.recognized) {
+        return { ok: false, reason: desktop.reason };
+    }
 
     const mobile = collectAnatomyMobile(node);
     if (mobile.ok) {
@@ -154,6 +152,9 @@ export function detectTarget(): DetectResult {
     }
     if (mobile.noImage) {
         return { ok: false, reason: mobile.reason, noImage: true };
+    }
+    if (mobile.recognized) {
+        return { ok: false, reason: mobile.reason };
     }
 
     // Обе ветки не сошлись по структуре — обобщённая причина.
@@ -216,6 +217,20 @@ export function findDimmerContainers(root: ContainerNode): SceneNode[] {
     );
 }
 
+/**
+ * Ядро гармоний умеет только 2- и 3-стоповые градиенты. Возвращает причину отказа
+ * для первой полоски с другим числом стопов, либо null.
+ */
+function stopCountError(stripes: StripeNode[]): string | null {
+    for (const stripe of stripes) {
+        const count = ((stripe.node.fills as readonly Paint[])[stripe.fillIndex] as GradientPaint).gradientStops.length;
+        if (count !== 2 && count !== 3) {
+            return `У полоски «${stripe.node.name}» ${count} стопов градиента, поддерживаются только 2 или 3. Структура обложки не та`;
+        }
+    }
+    return null;
+}
+
 /** Парсит z-индекс из имени вида "279_scale_z1" → 0 (z1→0 … z11→10). null если нет. */
 function parseZIndex(name: string): number | null {
     const m = /_z(\d+)\b/.exec(name);
@@ -265,7 +280,6 @@ function findImageNode(
 /**
  * ДЕСКТОП: 11 полосок (прямые дети «Branding foreground» с видимым GRADIENT_* fill,
  * упорядочены по `_z<N>`) + слой-изображение «Image content» + опц. фон-градиент корня.
- * Тело без изменений (чистое переименование из collectAnatomy + тег kind/обёртка фона).
  */
 export function collectAnatomyDesktop(root: ContainerNode): AnatomyResult {
     // 1) Branding foreground.
@@ -310,6 +324,8 @@ export function collectAnatomyDesktop(root: ContainerNode): AnatomyResult {
             };
         }
     }
+    const stopsReason = stopCountError(stripes);
+    if (stopsReason) return { ok: false, reason: stopsReason, recognized: true };
 
     // 3) Слой-изображение.
     const img = findImageNode(root);
@@ -331,7 +347,7 @@ export function collectAnatomyDesktop(root: ContainerNode): AnatomyResult {
 }
 
 /**
- * МОБАЙЛ (новая анатомия, инстанс `4409:646`): контейнер «Branding»/«Branding
+ * МОБАЙЛ (инстанс `4287:2440`): контейнер «Branding»/«Branding
  * foreground» → группа «BG» → gradient-fill ноды (ровно 6, в порядке детей «BG»;
  * маски диммеров — вне «BG», поэтому естественно исключены) + слой «Image content»
  * + 5 SOLID-фон-таргетов.
@@ -383,6 +399,8 @@ export function collectAnatomyMobile(root: ContainerNode): AnatomyResult {
             reason: `Найдено ${stripes.length} полосок (с GRADIENT-фоном) вместо ${EXPECTED_LINES} внутри группы «${MOBILE_BG_NAME}». Структура мобильной обложки не та`,
         };
     }
+    const stopsReason = stopCountError(stripes);
+    if (stopsReason) return { ok: false, reason: stopsReason, recognized: true };
 
     // 3) Слой-изображение (тот же контракт, что десктоп).
     const img = findImageNode(root);
@@ -390,7 +408,7 @@ export function collectAnatomyMobile(root: ContainerNode): AnatomyResult {
     const imageNode = img.imageNode;
 
     // 4) SOLID-фон-таргеты (структурная навигация, best-effort).
-    const targets: SolidTarget[] = [];
+    const targets: FillTarget[] = [];
     pushSolidTarget(root, targets); // 1) корень
     pushSolidTarget(branding, targets); // 2) «Branding»
     // 3) ВСЕ диммер-контейнеры поддерева (Mask+Color; 1 под «Image», 2 в
@@ -424,7 +442,7 @@ function collectGradientStripes(node: SceneNode, out: StripeNode[]): void {
 }
 
 /** Добавляет SOLID-таргет, если у ноды есть читаемый видимый SOLID fill. */
-function pushSolidTarget(node: SceneNode, out: SolidTarget[]): void {
+function pushSolidTarget(node: SceneNode, out: FillTarget[]): void {
     if (!hasReadableFills(node)) return;
     const fillIndex = firstSolidFillIndex(node.fills);
     if (fillIndex >= 0) {
@@ -439,7 +457,7 @@ function pushSolidTarget(node: SceneNode, out: SolidTarget[]): void {
  * «первый SOLID вслепую». Best-effort: нет «Color» с видимым SOLID — молча
  * пропускаем (детекция не падает).
  */
-export function pushDimmerColor(dimmer: SceneNode, out: SolidTarget[]): void {
+export function pushDimmerColor(dimmer: SceneNode, out: FillTarget[]): void {
     const color = directChildByName(dimmer, MOBILE_DIMMER_COLOR_NAME);
     if (!color || !hasReadableFills(color)) return;
     const fillIndex = firstSolidFillIndex(color.fills);
@@ -539,13 +557,12 @@ export function writeStops(stripes: StripeNode[], recolored: StripeEntry[]): voi
  *   opacity/visible/blendMode исходного paint → присваиваем node.fills целиком
  *   (массив fills иммутабелен — не мутируем на месте).
  *
- * ВАЖНО (фикс «фон не красится»): SOLID-фон мобильной обложки привязан к
- * библиотечной цветовой переменной (`boundVariables.color`, в дизайн-контексте
- * `var(--constant/darkest-garnet, #6e140f)`). При наличии привязки Figma
- * рендерит ЗНАЧЕНИЕ ПЕРЕМЕННОЙ и игнорирует «сырой» `paint.color`. Прежний
- * спред `{ ...paint, color }` копировал `boundVariables` → привязка сохранялась
- * → цвет визуально не менялся. Поэтому новый paint собираем ЯВНЫМ литералом БЕЗ
- * `boundVariables` — привязка цвета снимается. ИМПЛИКАЦИЯ: после перекраски
+ * ВАЖНО: SOLID-фон мобильной обложки бывает привязан к библиотечной цветовой
+ * переменной (`boundVariables.color`). При наличии привязки Figma рендерит
+ * ЗНАЧЕНИЕ ПЕРЕМЕННОЙ и игнорирует «сырой» `paint.color`; спред
+ * `{ ...paint, color }` скопировал бы привязку, и цвет визуально не менялся бы.
+ * Поэтому новый paint собираем ЯВНЫМ литералом БЕЗ `boundVariables` — привязка
+ * цвета снимается. ИМПЛИКАЦИЯ: после перекраски
  * SOLID-фон перестаёт следовать библиотечной переменной (это НАМЕРЕННО — фон
  * теперь следует палитре). Касается ТОЛЬКО SOLID-фона; полоски (gradientStops)
  * и десктопный градиент-фон не затрагиваются.

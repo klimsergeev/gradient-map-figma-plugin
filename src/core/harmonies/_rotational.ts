@@ -64,7 +64,7 @@ function toVariants(
 /**
  * Чистая функция: на вход палитра(5) + массив полосок (каждая = массив стопов)
  * + seeded RNG + опции гармонии. На выход — НОВЫЙ массив полосок с новыми
- * стопами (вход не мутируется). Адаптер (задача 5) сам применит к Figma-нодам.
+ * стопами (вход не мутируется). Запись в Figma-ноды — в src/main/adapter.ts.
  */
 export function applyRotationalHarmony(
     palette: string[],
@@ -118,20 +118,14 @@ export function applyRotationalHarmony(
 
         // Выбор варианта — один и тот же индекс для hue/L/S, чтобы синхронизировать
         // (важно для mono: тёмные стопы должны быть менее насыщенными).
-        let hueOffsets: number[];
-        let lDeltas: number[];
-        let sDeltas: number[];
-        if (count === 3) {
-            const variantIdx = offs3V.length > 1 ? Math.floor(rng() * offs3V.length) : 0;
-            hueOffsets = offs3V[variantIdx];
-            lDeltas = l3V[variantIdx % l3V.length];
-            sDeltas = s3V[variantIdx % s3V.length];
-        } else {
-            const variantIdx = offs2V.length > 1 ? Math.floor(rng() * offs2V.length) : 0;
-            hueOffsets = offs2V[variantIdx];
-            lDeltas = l2V[variantIdx % l2V.length];
-            sDeltas = s2V[variantIdx % s2V.length];
-        }
+        // Число вариантов — максимум по всем трём спискам: у mono один hue-вариант,
+        // но два L/S-варианта, и оба должны быть достижимы.
+        const [offsV, lV, sV] = count === 3 ? [offs3V, l3V, s3V] : [offs2V, l2V, s2V];
+        const variantCount = Math.max(offsV.length, lV.length, sV.length);
+        const variantIdx = variantCount > 1 ? Math.floor(rng() * variantCount) : 0;
+        const hueOffsets = offsV[variantIdx % offsV.length];
+        const lDeltas = lV[variantIdx % lV.length];
+        const sDeltas = sV[variantIdx % sV.length];
 
         // Jitter mode: hue — добавляется к H, lightness — к baseL целиком.
         const hueJitter = jitterMode === 'hue' ? jitter : 0;
