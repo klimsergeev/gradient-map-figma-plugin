@@ -4,7 +4,7 @@ import { hexToHsl, rgbToHsl } from './color-utils.js';
 import type { Stop } from './harmonies/index.js';
 
 // Синтетические стопы фонового градиента (rgb 0..255).
-// По дампу задачи 4 фон — 2 опаковых стопа #640F2A → #DA4126; берём их как образец.
+// Фон эталонной десктопной обложки — 2 опаковых стопа #640F2A → #DA4126; берём их как образец.
 function mkBgStops(): Stop[] {
     return [
         { position: 0, rgb: { r: 0x64, g: 0x0f, b: 0x2a }, a: 1 },

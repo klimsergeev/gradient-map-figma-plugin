@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8" />
     <style>
-        /* Токены из хендоффа (assets/design/2026-06-13/.../Gradient Map.html). */
+        /* Дизайн-токены панели. */
         :root {
             --accent: #0d99ff;
             --accent-tint: color-mix(in srgb, var(--accent) 11%, #ffffff);
@@ -11,9 +11,8 @@
             --accent-hover: color-mix(in srgb, var(--accent) 88%, #000000);
             --ink: #1e1e1e;        /* основной текст */
             --ink-2: #8a8a8a;      /* лейблы, футер, СТАТУС (в т.ч. ошибки — серым) */
-            --ink-3: #b3b3b3;      /* иконка закрытия */
             --line: rgba(0, 0, 0, 0.07);
-            --field: #f5f5f5;      /* фон чипа по умолчанию, ховер крестика */
+            --field: #f5f5f5;      /* фон чипа по умолчанию */
             --r: 8px;              /* свотчи, кнопка */
             --pad: 16px;
             --swatch-h: 52px;
@@ -147,7 +146,7 @@
         }
 
         /* Футер-подсказка = наш статус-элемент. Ошибки тоже серым (--ink-2),
-           семантика ошибки — в aria, не в цвете (явная правка пользователя). */
+           семантика ошибки — в aria, не в цвете. */
         .foot {
             margin-top: 13px;
             font-size: 11.5px;
@@ -187,10 +186,9 @@
 
         <section class="section">
             <p class="label">Гармония</p>
-            <!-- Порядок ОТОБРАЖЕНИЯ и дефолт сохранены из прежнего ui.html (решение пользователя):
-                 analogous первым и checked. Геометрия диаграмм — из хендоффа (app.jsx):
+            <!-- analogous первым и checked (дефолт). Геометрия диаграмм:
                  C=13, R=6.6, viewBox 26×26, точка(deg)=(C+R·sin, C−R·cos).
-                 id/value = HarmonyId; маппинг хендоффа: mono=monochromatic, split=splitComplementary.
+                 id/value = HarmonyId.
                  Чтобы переставить чипы — переставь блоки .chip; id/value не меняй. -->
             <div class="harmony" id="harmony" role="radiogroup" aria-label="Гармония">
                 <div class="chip">

@@ -138,7 +138,7 @@ describe('DISTRIBUTIONS', () => {
         expect(DISTRIBUTIONS.mix.map).toEqual([0, 1, 2, 3, 4, 0, 1, 2, 0, 3, 1]);
     });
 
-    it('zones убран (MVP)', () => {
+    it('zones убран', () => {
         expect((DISTRIBUTIONS as Record<string, unknown>).zones).toBeUndefined();
     });
 });

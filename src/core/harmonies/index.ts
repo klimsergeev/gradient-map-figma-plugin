@@ -1,7 +1,7 @@
 // Реестр гармоний: 6 гармоний (Analogous, Complementary, Triadic, Tetradic,
 // Split-Complementary, Monochromatic). Конфиги портированы из исходника
 // js/harmonies/*.js значение-в-значение. Brand (восстановление оригинала) —
-// вне скоупа, не переносим (см. CLAUDE.md «Гармонии MVP»).
+// вне скоупа, не переносим.
 
 import { applyAnalogous } from './analogous.js';
 import { applyComplementary } from './complementary.js';
@@ -50,12 +50,4 @@ export function applyHarmony(
     return harmony.apply(palette, stripeMap, rng, options);
 }
 
-export {
-    applyAnalogous,
-    applyComplementary,
-    applyTriadic,
-    applyTetradic,
-    applySplitComplementary,
-    applyMonochromatic,
-};
 export type { StripeEntry, Stop } from './_rotational.js';

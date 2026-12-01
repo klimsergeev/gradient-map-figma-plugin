@@ -3,7 +3,7 @@
 // Покрывают ДВЕ экспортированные функции adapter.ts:
 //   - findDimmerContainers(root): контейнер = потомок с прямыми детьми «Mask» И
 //     «Color» (имя самого диммера НЕ участвует — оно разошлось мастер↔инстанс:
-//     `Mask group` + 2× `Dimmer`, runtime-dump `4287:2440`, plan-plugin-update.md).
+//     `Mask group` + 2× `Dimmer` в инстансе `4287:2440`).
 //   - pushDimmerColor(dimmer, out): таргет перекраски = ребёнок «Color» (его
 //     видимый SOLID fillIndex), а НЕ «Mask» (у него GRADIENT-альфа).
 //
@@ -18,7 +18,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { findDimmerContainers, pushDimmerColor } from './adapter.js';
-import type { SolidTarget } from './adapter.js';
+import type { FillTarget } from './adapter.js';
 
 // ── Fake-ноды ──────────────────────────────────────────────────────────────────
 
@@ -210,7 +210,7 @@ describe('findDimmerContainers — структурный детект димм�
 describe('pushDimmerColor — таргет = ребёнок Color (SOLID), не Mask', () => {
     it('целится в Color, а не в Mask; берёт индекс видимого SOLID', () => {
         const d = dimmer('Dimmer', [solid(true)]);
-        const out: SolidTarget[] = [];
+        const out: FillTarget[] = [];
         pushDimmerColor(asNode(d), out);
         expect(out.length).toBe(1);
         // node === ребёнок Color, НЕ Mask.
@@ -220,7 +220,7 @@ describe('pushDimmerColor — таргет = ребёнок Color (SOLID), не 
 
     it('для Mask group берётся именно Color с boundVariables (привязка к переменной)', () => {
         const mg = dimmer('Mask group', [solid(true, { color: 'garnet-700' })]);
-        const out: SolidTarget[] = [];
+        const out: FillTarget[] = [];
         pushDimmerColor(asNode(mg), out);
         expect(out.length).toBe(1);
         const target = out[0].node as unknown as FakeNode;
@@ -231,7 +231,7 @@ describe('pushDimmerColor — таргет = ребёнок Color (SOLID), не 
     it('все 3 контейнера дерева → 3 таргета, каждый = свой Color', () => {
         const root = buildCoverTree();
         const containers = findDimmerContainers(asRoot(root));
-        const out: SolidTarget[] = [];
+        const out: FillTarget[] = [];
         for (const c of containers) pushDimmerColor(c, out);
         expect(out.length).toBe(3);
         expect(out.every((t) => (t.node as unknown as FakeNode).name === 'Color')).toBe(true);
@@ -240,7 +240,7 @@ describe('pushDimmerColor — таргет = ребёнок Color (SOLID), не 
     it('SOLID не первым fill: fillIndex указывает на SOLID, пропуская GRADIENT', () => {
         // Color с fills [GRADIENT, SOLID] — firstSolidFillIndex должен вернуть 1.
         const d = dimmer('Dimmer', [gradientAlpha(), solid(true)]);
-        const out: SolidTarget[] = [];
+        const out: FillTarget[] = [];
         pushDimmerColor(asNode(d), out);
         expect(out.length).toBe(1);
         expect(out[0].fillIndex).toBe(1);
@@ -248,14 +248,14 @@ describe('pushDimmerColor — таргет = ребёнок Color (SOLID), не 
 
     it('best-effort: у Color нет видимого SOLID (только GRADIENT) → таргет НЕ добавляется', () => {
         const d = dimmer('Dimmer', [gradientAlpha()]);
-        const out: SolidTarget[] = [];
+        const out: FillTarget[] = [];
         pushDimmerColor(asNode(d), out);
         expect(out.length).toBe(0);
     });
 
     it('best-effort: SOLID у Color скрыт (visible=false) → таргет НЕ добавляется', () => {
         const d = dimmer('Dimmer', [solid(false)]);
-        const out: SolidTarget[] = [];
+        const out: FillTarget[] = [];
         pushDimmerColor(asNode(d), out);
         expect(out.length).toBe(0);
     });
@@ -266,7 +266,7 @@ describe('pushDimmerColor — таргет = ребёнок Color (SOLID), не 
             type: 'FRAME',
             children: [{ name: 'Mask', fills: [gradientAlpha()] }],
         };
-        const out: SolidTarget[] = [];
+        const out: FillTarget[] = [];
         pushDimmerColor(asNode(noColor), out);
         expect(out.length).toBe(0);
     });

@@ -30,9 +30,6 @@ const uiConfig = {
     target: 'es2020',
     format: 'iife',
     write: false, // отдаём результат в outputFiles, не пишем на диск
-    loader: {
-        '.css': 'text',
-    },
 };
 
 // Инлайн собранного UI JS в HTML-шаблон -> dist/ui.html

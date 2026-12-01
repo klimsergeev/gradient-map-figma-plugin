@@ -2,7 +2,7 @@
 // `/Users/sergeiklimenko/Cursor Projects/gradient-map/js/color-utils.js`
 // значение-в-значение. hex без `#` на входе и выходе.
 //
-// Отличие от исходника (по решению MVP): distribution `zones` убран,
+// Отличие от исходника: distribution `zones` убран,
 // оставлен только baseMap `mix` (color-utils.js:5). Остальное перенесено
 // строка-в-строку.
 
@@ -19,7 +19,7 @@ export interface HSL {
 }
 
 // ---- Distributions ------------------------------------------------------
-// Только `mix` (MVP). Исходник color-utils.js:4-7 содержал ещё `zones`.
+// Только `mix`. Исходник color-utils.js:4-7 содержал ещё `zones`.
 
 export const DISTRIBUTIONS = {
     mix: { label: 'Mix', map: [0, 1, 2, 3, 4, 0, 1, 2, 0, 3, 1] },
