@@ -5,8 +5,7 @@
 import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
 import { applyHarmony } from '../core/harmonies/index.js';
 import { hashPalette, mulberry32, DISTRIBUTIONS } from '../core/color-utils.js';
-import { retintBackground } from '../core/background.js';
-import { darkestStopColor } from '../core/dark-tint.js';
+import { retintBackground, mobileBackgroundTint } from '../core/background.js';
 import {
     detectTarget,
     buildStripeMap,
@@ -132,14 +131,13 @@ function recolor(harmony: HarmonyId): void {
             }
         } else {
             // Мобайл: все 5 SOLID-таргетов (корень + «Branding» + 3 солида диммеров)
-            // красим в ОДИН цвет — самый тёмный стоп уже перекрашенных градиентов
-            // «BG». Так все зоны фона получают единый тёмный тон (= тёмный край
-            // заливки), а не каждый свою светлоту. dark — rgb 0..255 → /255 → 0..1.
-            const dark = darkestStopColor(recolored);
-            const darkSolid = { r: dark.r / 255, g: dark.g / 255, b: dark.b / 255 };
+            // красим в ОДИН цвет — фон десктопной пары (ramp от доминанты)
+            // в точке MOBILE_TINT_POS. rgb 0..255 → /255 → 0..1.
+            const tint = mobileBackgroundTint(cachedPalette[0]);
+            const solid = { r: tint.r / 255, g: tint.g / 255, b: tint.b / 255 };
 
             for (const t of background.targets) {
-                writeSolidColor(t.node, t.fillIndex, darkSolid);
+                writeSolidColor(t.node, t.fillIndex, solid);
             }
         }
     }
