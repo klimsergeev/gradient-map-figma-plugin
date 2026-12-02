@@ -60,7 +60,8 @@ describe('retintBackground', () => {
         const lOf = (s: Stop) => rgbToHsl(s.rgb.r, s.rgb.g, s.rgb.b).l;
         // Допуск на квантование rgb.
         const TOL = 0.5;
-        for (const dom of ['#000000', '#0a0a1e', '#ffffff', '#f0f8ff']) {
+        // Насыщенные края: чистые #000000/#ffffff — ч/б, у них фон мастера.
+        for (const dom of ['#1a0000', '#0a0a1e', '#fff0f0', '#f0f8ff']) {
             const ls = retintBackground(dom, mkBgStops()).map(lOf);
             expect(Math.min(...ls)).toBeGreaterThan(BG_DARK_MIN_L - TOL);
             expect(Math.max(...ls)).toBeLessThan(BG_LIGHT_MAX_L + TOL);
@@ -70,8 +71,8 @@ describe('retintBackground', () => {
             expect(Math.abs(Math.max(...ls) - Math.min(...ls) - span)).toBeLessThan(1.5);
         }
         // Очень тёмная доминанта упирается в нижнюю границу, очень светлая — в верхнюю.
-        expect(Math.min(...retintBackground('#000000', mkBgStops()).map(lOf))).toBeCloseTo(BG_DARK_MIN_L, 0);
-        expect(Math.max(...retintBackground('#ffffff', mkBgStops()).map(lOf))).toBeCloseTo(BG_LIGHT_MAX_L, 0);
+        expect(Math.min(...retintBackground('#1a0000', mkBgStops()).map(lOf))).toBeCloseTo(BG_DARK_MIN_L, 0);
+        expect(Math.max(...retintBackground('#fff0f0', mkBgStops()).map(lOf))).toBeCloseTo(BG_LIGHT_MAX_L, 0);
     });
 
     it('hue результата совпадает с hue доминанты (для непустой S)', () => {
@@ -84,12 +85,39 @@ describe('retintBackground', () => {
         });
     });
 
-    it('грейскейл-доминанта (S≈0) → серый результат (r≈g≈b)', () => {
-        const out = retintBackground(GREY_DOMINANT, mkBgStops());
-        out.forEach((stop) => {
-            expect(stop.rgb.r).toBe(stop.rgb.g);
-            expect(stop.rgb.g).toBe(stop.rgb.b);
-        });
+    it('ч/б доминанта (S < 5) → бордовый ramp мастера, как фиксированный фон исходника', () => {
+        const master = MASTER_BG_STOPS.map((s) => s.rgb);
+        for (const dom of [GREY_DOMINANT, '#7d7f81', '#000000', '#ffffff']) {
+            // Вход — фон, уже перекрашенный другой палитрой.
+            const input = retintBackground(DOMINANT, mkBgStops()).map((s) => ({ ...s, a: 0.9 }));
+            const out = retintBackground(dom, input);
+            expect(out.map((s) => s.rgb)).toEqual(master);
+            out.forEach((s, i) => {
+                expect(s.position).toBe(input[i].position);
+                expect(s.a).toBe(0.9);
+            });
+        }
+        // Порог: S = 9 (не ч/б) по-прежнему ретинтится от доминанты.
+        expect(retintBackground('#8a7f73', mkBgStops()).map((s) => s.rgb)).toEqual([
+            { r: 81, g: 74, b: 67 },
+            { r: 155, g: 146, b: 135 },
+        ]);
+    });
+
+    // Снято с кода до ветки ч/б: цветные доминанты дают тот же фон, что и раньше.
+    it('цветные доминанты: результат не изменился', () => {
+        const pinned: Record<string, [number, number, number][]> = {
+            '#457b9d': [[44, 78, 99], [99, 153, 186]],
+            '#e0c040': [[142, 118, 23], [227, 198, 81]],
+            '#2a9d8f': [[30, 113, 103], [78, 208, 192]],
+            '#7fb8d8': [[45, 111, 148], [121, 181, 214]],
+            '#c0392b': [[117, 35, 26], [214, 85, 72]],
+            '#0a0a1e': [[36, 36, 107], [87, 87, 199]],
+        };
+        for (const [dom, exp] of Object.entries(pinned)) {
+            const rgb = retintBackground(dom, mkBgStops()).map((s) => [s.rgb.r, s.rgb.g, s.rgb.b]);
+            expect(rgb).toEqual(exp);
+        }
     });
 
     it('детерминизм: один вход → идентичный выход', () => {
@@ -121,5 +149,17 @@ describe('mobileBackgroundTint', () => {
             { r: 0xfb, g: 0xcb, b: 0x2a },
         ]);
         expect(mobileBackgroundTint('#fac307')).toEqual({ r: 0xa6, g: 0x82, b: 0x0a });
+    });
+
+    it('цветные доминанты: результат не изменился', () => {
+        expect(mobileBackgroundTint('#457b9d')).toEqual({ r: 54, g: 92, b: 115 });
+        expect(mobileBackgroundTint('#e0c040')).toEqual({ r: 157, g: 132, b: 33 });
+        expect(mobileBackgroundTint('#2a9d8f')).toEqual({ r: 39, g: 130, b: 119 });
+        expect(mobileBackgroundTint('#c0392b')).toEqual({ r: 134, g: 44, b: 34 });
+    });
+
+    it('ч/б доминанта → бордовый мастера в точке 0.18 (#7A1829)', () => {
+        expect(mobileBackgroundTint('#808080')).toEqual({ r: 0x7a, g: 0x18, b: 0x29 });
+        expect(mobileBackgroundTint('#7d7f81')).toEqual({ r: 0x7a, g: 0x18, b: 0x29 });
     });
 });

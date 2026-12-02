@@ -3,8 +3,9 @@
 // gradientStops/SOLID в формат ядра.
 //
 // Детекция (структурная, без имени/key самой ноды):
-//   - selection = ровно 1 нода ЛЮБОГО типа (INSTANCE, FRAME-после-detach и т.п.);
-//   - detectTarget пробует ДЕСКТОПНУЮ анатомию (collectAnatomyDesktop), при
+//   - каждая выделенная нода ЛЮБОГО типа (INSTANCE, FRAME-после-detach и т.п.)
+//     детектируется отдельно (detectSelection → detectNode), внутрь не ищем;
+//   - detectNode пробует ДЕСКТОПНУЮ анатомию (collectAnatomyDesktop), при
 //     неуспехе — МОБИЛЬНУЮ (collectAnatomyMobile). Тип определяется НАЛИЧИЕМ
 //     анатомии, тегируется `kind: 'desktop' | 'mobile'`.
 //   - DESKTOP: слой «Branding foreground» с ровно 11 прямыми детьми-полосками
@@ -86,7 +87,7 @@ export type AnatomyResult =
           background?: BackgroundPlan;
       }
     // recognized: анатомия опознана, но не поддерживается — причина конкретная,
-    // detectTarget не подменяет её обобщённой.
+    // detectNode не подменяет её обобщённой.
     | { ok: false; reason: string; noImage?: boolean; recognized?: boolean };
 
 export type DetectResult =
@@ -102,28 +103,69 @@ export interface StripeNode {
 
 // ── Структурная детекция цели ─────────────────────────────────────────────────
 
-/**
- * Валидация selection: ровно 1 нода ЛЮБОГО типа, внутри которой есть искомая
- * анатомия. Пробуем desktop → mobile. Тип ноды (INSTANCE/FRAME/…) НЕ проверяется.
- * Имя/key самой ноды и мастер-компонента в детекции не участвуют. Синхронно.
- */
-export function detectTarget(): DetectResult {
-    const sel = figma.currentPage.selection;
+export type DetectedCover = Extract<DetectResult, { ok: true }>;
 
+/** Пропущенные ноды выделения по категориям. */
+export interface SkippedCounts {
+    notCover: number;
+    noImage: number;
+}
+
+export type SelectionResult =
+    | { ok: true; covers: DetectedCover[]; skipped: SkippedCounts }
+    | { ok: false; reason: string; noImage?: boolean };
+
+/**
+ * Детекция выделения: каждая выделенная нода, которая сама является обложкой,
+ * — цель. Внутрь выделенных секций/фреймов за обложками не заходим. Одна
+ * выделенная нода — отказ с её конкретной причиной (как при одиночной обложке);
+ * при нескольких не-обложки и обложки без изображения пропускаются и считаются.
+ * Синхронно.
+ */
+export function detectSelection(sel: readonly SceneNode[]): SelectionResult {
     if (sel.length === 0) {
         return {
             ok: false,
             reason: `Ничего не выделено. Выделите ${TARGET_HINT}`,
         };
     }
-    if (sel.length > 1) {
-        return {
-            ok: false,
-            reason: `Выделено ${sel.length} нод. Нужна ровно одна — обложка с нужной анатомией`,
-        };
+    if (sel.length === 1) {
+        const det = detectNode(sel[0]);
+        return det.ok ? { ok: true, covers: [det], skipped: { notCover: 0, noImage: 0 } } : det;
     }
 
-    const node = sel[0];
+    const covers: DetectedCover[] = [];
+    const skipped: SkippedCounts = { notCover: 0, noImage: 0 };
+    for (const node of sel) {
+        const det = detectNode(node);
+        if (det.ok) covers.push(det);
+        else if (det.noImage) skipped.noImage++;
+        else skipped.notCover++;
+    }
+    if (covers.length === 0) {
+        return {
+            ok: false,
+            reason: `Среди выделенных нод нет обложек с изображением (${formatSkipped(skipped)}). Выделите ${TARGET_HINT}`,
+        };
+    }
+    return { ok: true, covers, skipped };
+}
+
+/** «пропущено 3: не обложки» / «пропущено 5: не обложки — 3, без изображения — 2»; пусто, если пропусков нет. */
+export function formatSkipped(s: SkippedCounts): string {
+    const total = s.notCover + s.noImage;
+    if (total === 0) return '';
+    if (s.noImage === 0) return `пропущено ${total}: не обложки`;
+    if (s.notCover === 0) return `пропущено ${total}: без изображения`;
+    return `пропущено ${total}: не обложки — ${s.notCover}, без изображения — ${s.noImage}`;
+}
+
+/**
+ * Детекция одной ноды ЛЮБОГО типа, внутри которой есть искомая анатомия.
+ * Пробуем desktop → mobile. Тип ноды (INSTANCE/FRAME/…) НЕ проверяется.
+ * Имя/key самой ноды и мастер-компонента в детекции не участвуют. Синхронно.
+ */
+export function detectNode(node: SceneNode): DetectResult {
     if (!('children' in node)) {
         return {
             ok: false,

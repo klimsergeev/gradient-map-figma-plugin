@@ -66,6 +66,19 @@
             cursor: default;
         }
         .swatch--empty:hover { transform: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+        /* Несколько обложек: вместо свотчей — счётчик той же высоты (окно не прыгает) */
+        .cover-count {
+            height: var(--swatch-h);
+            border-radius: var(--r);
+            background: var(--field);
+            display: flex;
+            align-items: center;
+            padding: 0 var(--pad);
+            font-size: 13px;
+            font-weight: 600;
+        }
+        /* display у .palette/.cover-count перебивает атрибут hidden */
+        [hidden] { display: none !important; }
 
         /* Гармония: 6-колоночный грид круглых чипов (radio-группа). */
         .harmony {
@@ -182,6 +195,7 @@
                 <div class="swatch swatch--empty"></div>
                 <div class="swatch swatch--empty"></div>
             </div>
+            <div class="cover-count" id="cover-count" hidden></div>
         </section>
 
         <section class="section">
@@ -264,7 +278,7 @@
         <button class="btn" id="recolor" type="button" disabled>Перекрасить</button>
 
         <!-- Футер-подсказка = наш статус. Тексты — реальные статусы из ui.ts
-             (готовность палитры, «Извлекаю палитру…», NO_IMAGE, ошибки). -->
+             (готовность палитры, прогресс извлечения, итог перекраски, NO_IMAGE, ошибки). -->
         <p class="foot" id="status">Выделите <a href="https://www.figma.com/design/rYtZ44pDhD9GlMIe5iIWqM/%F0%9F%97%BF-Granit-UI?node-id=4013-136" target="_blank" rel="noopener noreferrer">обложку Ticketland (desktop или mobile)</a></p>
     </div>
     <!-- Скрипт UI инлайнится сюда при сборке (esbuild.config.js) -->
