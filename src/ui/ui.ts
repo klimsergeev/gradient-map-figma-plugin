@@ -2,10 +2,11 @@
 // Извлечение палитры (ColorThief) + панель (гармония, кнопка, статус).
 //
 // Поток данных:
-//   main --IMAGE_BYTES--> [ui] extractPalette --PALETTE--> main (main кеширует)
+//   main --IMAGE_BYTES--> [ui] extractPalette --PALETTE--> main (main кеширует
+//   по id обложки и шлёт IMAGE_BYTES следующей; обложки идут по одной)
 //   [ui] кнопка «Перекрасить» --RECOLOR_REQUEST{harmony}--> main
-//   main --NO_IMAGE / ERROR--> [ui] показывает текст
-import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
+//   main --NO_IMAGE / ERROR / RECOLOR_DONE--> [ui] показывает текст
+import type { MainToUI, UIToMain, HarmonyId, MsgImageBytes } from '../shared/types.js';
 import { extractPalette } from './palette.js';
 
 /** Типобезопасная отправка сообщения в main. */
@@ -15,6 +16,7 @@ function postToMain(msg: UIToMain): void {
 
 // ── DOM-рефы ────────────────────────────────────────────────────────────────
 const swatchesEl = document.getElementById('swatches') as HTMLDivElement;
+const coverCountEl = document.getElementById('cover-count') as HTMLDivElement;
 const harmonyEl = document.getElementById('harmony') as HTMLDivElement;
 const recolorBtn = document.getElementById('recolor') as HTMLButtonElement;
 
@@ -32,8 +34,8 @@ const COMPONENT_LABEL = 'обложку Ticketland (desktop или mobile)';
 const COMPONENT_URL =
     'https://www.figma.com/design/rYtZ44pDhD9GlMIe5iIWqM/%F0%9F%97%BF-Granit-UI?node-id=4013-136';
 
-// Палитра живёт в main (он кеширует и хеширует её в seed). UI хранит флаг
-// «есть ли палитра» только чтобы управлять доступностью кнопки.
+// Палитры живут в main (он кеширует и хеширует их в seed). UI хранит флаг
+// «готовы ли палитры всех обложек» только чтобы управлять доступностью кнопки.
 let hasPalette = false;
 // Счётчик сообщений от main. Извлечение палитры асинхронно: если за время
 // извлечения пришло новое сообщение (выделение сменилось), результат устарел.
@@ -88,24 +90,49 @@ function renderSwatches(palette: string[] | null): void {
     });
 }
 
+/** «Выделено N обложек» вместо свотчей при нескольких обложках; total ≤ 1 — свотчи. */
+function renderCoverCount(total: number): void {
+    const multi = total > 1;
+    swatchesEl.hidden = multi;
+    coverCountEl.hidden = !multi;
+    if (!multi) return;
+    const m10 = total % 10;
+    const m100 = total % 100;
+    if (m10 === 1 && m100 !== 11) coverCountEl.textContent = `Выделена ${total} обложка`;
+    else if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) coverCountEl.textContent = `Выделено ${total} обложки`;
+    else coverCountEl.textContent = `Выделено ${total} обложек`;
+}
+
+/** Текст с пропущенными нодами выделения, если они есть. */
+function withSkipped(text: string, skipped: string): string {
+    return skipped ? `${text}, ${skipped}` : text;
+}
+
 function setPaletteReady(ready: boolean): void {
     hasPalette = ready;
     recolorBtn.disabled = !ready;
 }
 
 // ── Обработка извлечения палитры ──────────────────────────────────────────────
-async function handleImageBytes(bytes: Uint8Array, requestId: number): Promise<void> {
+async function handleImageBytes(msg: MsgImageBytes): Promise<void> {
+    const { bytes, requestId, nodeId, index, total, skipped } = msg;
     const mySeq = mainMessageSeq;
-    setStatus('Извлекаю палитру…');
+    const multi = total > 1;
+    setStatus(multi ? `Извлекаю палитры: ${index} / ${total}` : 'Извлекаю палитру…');
     setPaletteReady(false);
     renderSwatches(null);
+    renderCoverCount(total);
     try {
         const palette = await extractPalette(bytes); // 5 hex (#rrggbb)
         if (mySeq !== mainMessageSeq) return; // устарело — панель уже показывает новое выделение
-        renderSwatches(palette);
-        postToMain({ type: 'PALETTE', palette, requestId });
+        if (!multi) renderSwatches(palette);
+        postToMain({ type: 'PALETTE', palette, requestId, nodeId });
+        if (index < total - 1) {
+            setStatus(`Извлекаю палитры: ${index + 1} / ${total}`);
+            return;
+        }
         setPaletteReady(true);
-        setStatus('Палитра готова. Выберите гармонию и нажмите «Перекрасить»');
+        setStatus(withSkipped(multi ? 'Палитры готовы' : 'Палитра готова', skipped) + '. Выберите гармонию и нажмите «Перекрасить»');
     } catch (err) {
         if (mySeq !== mainMessageSeq) return;
         renderSwatches(null);
@@ -124,14 +151,19 @@ window.onmessage = (event: MessageEvent) => {
 
     switch (msg.type) {
         case 'IMAGE_BYTES':
-            void handleImageBytes(msg.bytes, msg.requestId);
+            void handleImageBytes(msg);
+            break;
+        case 'RECOLOR_DONE':
+            setStatus(withSkipped(`Перекрашено ${msg.recolored}`, msg.skipped));
             break;
         case 'NO_IMAGE':
+            renderCoverCount(0);
             renderSwatches(null);
             setPaletteReady(false);
             setStatus('В инстансе нет изображения — палитру извлечь не из чего', true);
             break;
         case 'ERROR':
+            renderCoverCount(0);
             renderSwatches(null);
             setPaletteReady(false);
             setStatus(msg.message, true);
@@ -148,7 +180,7 @@ window.onmessage = (event: MessageEvent) => {
 recolorBtn.addEventListener('click', () => {
     if (!hasPalette) return;
     const harmony = selectedHarmony();
-    // Палитру не кладём в запрос — main кеширует её сам (см. types.ts MsgRecolorRequest).
+    // Палитры не кладём в запрос — main кеширует их сам (см. types.ts MsgRecolorRequest).
     postToMain({ type: 'RECOLOR_REQUEST', harmony });
 });
 

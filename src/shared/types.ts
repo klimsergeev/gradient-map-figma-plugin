@@ -18,14 +18,27 @@ export type { HarmonyId };
 // ── main → UI ──────────────────────────────────────────────────────────────────
 
 /**
- * Байты PNG слоя-изображения для извлечения палитры в UI (ColorThief).
- * `requestId` — номер детекции; UI возвращает его в PALETTE, и main принимает
- * палитру только от последней детекции (выделение могло смениться).
+ * Байты PNG слоя-изображения одной обложки для извлечения палитры в UI (ColorThief).
+ * Обложки выделения идут по одной: следующую main экспортирует после PALETTE
+ * предыдущей. `requestId` — номер детекции; UI возвращает его и `nodeId` в
+ * PALETTE, и main принимает палитру только от последней детекции (выделение
+ * могло смениться) и только для ожидаемой обложки.
  */
 export interface MsgImageBytes {
     type: 'IMAGE_BYTES';
     bytes: Uint8Array;
     requestId: number;
+    nodeId: string; // id обложки (выделенной ноды)
+    index: number; // 0-based номер обложки в очереди
+    total: number; // число обложек в выделении
+    skipped: string; // «пропущено N: …» для пропущенных нод выделения, либо ''
+}
+
+/** Итог перекраски нескольких выделенных нод. */
+export interface MsgRecolorDone {
+    type: 'RECOLOR_DONE';
+    recolored: number;
+    skipped: string; // «пропущено N: …», либо ''
 }
 
 /** Изображение отсутствует (No image=True / imageHash===null) — UI показывает сообщение. */
@@ -39,7 +52,7 @@ export interface MsgError {
     message: string;
 }
 
-export type MainToUI = MsgImageBytes | MsgNoImage | MsgError;
+export type MainToUI = MsgImageBytes | MsgNoImage | MsgError | MsgRecolorDone;
 
 // ── UI → main ────────────────────────────────────────────────────────────────
 
@@ -56,12 +69,13 @@ export interface MsgPalette {
     type: 'PALETTE';
     palette: string[];
     requestId: number; // из IMAGE_BYTES, по которому извлечена палитра
+    nodeId: string; // из того же IMAGE_BYTES
 }
 
 /**
  * Запрос на перекраску: выбранная гармония.
- * Палитру main кеширует сам при приёме PALETTE,
- * поэтому в запросе её нет.
+ * Палитры main кеширует сам (по id обложки) при приёме PALETTE,
+ * поэтому в запросе их нет.
  */
 export interface MsgRecolorRequest {
     type: 'RECOLOR_REQUEST';

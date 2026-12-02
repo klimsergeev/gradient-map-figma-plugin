@@ -12,7 +12,7 @@
 // Приводим через `as unknown as SceneNode` — Figma-типы в node-окружении не нужны.
 //
 // figma-глобал модулю adapter.ts на уровне импорта НЕ требуется (обращение к
-// figma.currentPage спрятано внутри detectTarget, который здесь не вызывается), но
+// figma.currentPage в adapter.ts нет вовсе — выделение передаётся в detectSelection аргументом), но
 // стаб ставим на всякий случай — чтобы гарантировать чистый импорт модуль-скоупа.
 (globalThis as unknown as { figma: unknown }).figma = {} as unknown;
 

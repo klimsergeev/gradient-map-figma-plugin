@@ -1,19 +1,22 @@
 // Main thread (sandbox): доступ к Figma API, без DOM.
-// Детекция обложки, exportAsync(PNG) → UI, приём/кеш палитры, перекраска
-// полосок и фона по выбранной гармонии (анатомия пересобирается на момент клика).
+// Детекция обложек выделения, exportAsync(PNG) → UI по одной, приём/кеш палитр,
+// перекраска полосок и фона каждой обложки по выбранной гармонии (анатомия
+// пересобирается на момент клика).
 
 import type { MainToUI, UIToMain, HarmonyId } from '../shared/types.js';
 import { applyHarmony } from '../core/harmonies/index.js';
 import { hashPalette, mulberry32, DISTRIBUTIONS } from '../core/color-utils.js';
 import { retintBackground, mobileBackgroundTint } from '../core/background.js';
 import {
-    detectTarget,
+    detectSelection,
+    formatSkipped,
     buildStripeMap,
     writeStops,
     readGradientStops,
     writeGradientStops,
     writeSolidColor,
 } from './adapter.js';
+import type { DetectedCover } from './adapter.js';
 
 // baseMap по типу обложки.
 // Десктоп — `mix` (11 элементов).
@@ -33,35 +36,47 @@ function postToUI(msg: MainToUI): void {
 // + футер (~2 строки ~34) ≈ 310. Фон панели — светлый (ui.html).
 figma.showUI(__html__, { width: 380, height: 310 });
 
-// ── Состояние сессии (main хранит только палитру) ─────────────────────────────
-// Палитру кешируем в main: UI шлёт только { harmony } на RECOLOR.
+// ── Состояние сессии (main хранит только палитры) ────────────────────────────
+// Палитры кешируем в main по id обложки: UI шлёт только { harmony } на RECOLOR.
 // Анатомию НЕ кешируем: ноды могут быть удалены/заменены до клика, поэтому
 // перекраска заново детектирует выделение (детекция синхронная и дешёвая).
-let cachedPalette: string[] | null = null;
+let palettes = new Map<string, string[]>();
+// Очередь обложек последней детекции: экспорт и извлечение палитры идут по одной,
+// чтобы не держать в памяти PNG всех обложек сразу.
+let queue: { id: string; imageNode: SceneNode & GeometryMixin }[] = [];
+let skippedNote = '';
 // Номер последней детекции. Экспорт и извлечение палитры асинхронны: результат
 // для устаревшего выделения (номер ≠ текущему) отбрасывается.
 let requestId = 0;
 
+/** Отказ детекции — сообщение только в UI-панель (NO_IMAGE/ERROR), без тоста. */
+function postFailure(det: { reason: string; noImage?: boolean }): void {
+    postToUI(det.noImage ? { type: 'NO_IMAGE' } : { type: 'ERROR', message: det.reason });
+}
+
 // ── Детекция + сбор анатомии + экспорт пикселей ───────────────────────────────
 /**
- * Структурная детекция цели (по анатомии), экспорт изображения в PNG и
- * отправка байтов в UI. Любой отказ — сообщение только в UI-панель (postToUI
- * ERROR/NO_IMAGE), без тоста figma.notify, + ранний выход.
+ * Структурная детекция обложек выделения (по анатомии) и запуск экспорта первой.
  * Детекция синхронная, async только у экспорта.
  */
 async function detectAndExport(): Promise<void> {
-    cachedPalette = null;
+    palettes = new Map();
+    queue = [];
     const myRequest = ++requestId;
 
-    const det = detectTarget();
+    const det = detectSelection(figma.currentPage.selection);
     if (!det.ok) {
-        // Отсутствие изображения — отдельное состояние UI (NO_IMAGE).
-        postToUI(det.noImage ? { type: 'NO_IMAGE' } : { type: 'ERROR', message: det.reason });
+        postFailure(det);
         return;
     }
+    queue = det.covers.map((c) => ({ id: c.target.id, imageNode: c.anatomy.imageNode }));
+    skippedNote = formatSkipped(det.skipped);
+    await exportCover(myRequest, 0);
+}
 
-    const anatomy = det.anatomy;
-
+/** Экспорт изображения обложки queue[index] в PNG и отправка байтов в UI. */
+async function exportCover(myRequest: number, index: number): Promise<void> {
+    const cover = queue[index];
     // Экспорт отрисованного изображения (с кропом/трансформом) в PNG.
     // Нормализуем ширину до 1024 (constraint WIDTH): у десктопной и мобильной
     // обложек тот же imageHash и identity-трансформ — различалось лишь разрешение
@@ -74,7 +89,7 @@ async function detectAndExport(): Promise<void> {
     };
     let bytes: Uint8Array;
     try {
-        bytes = await anatomy.imageNode.exportAsync(exportSettings);
+        bytes = await cover.imageNode.exportAsync(exportSettings);
     } catch (err) {
         if (myRequest !== requestId) return; // выделение уже сменилось
         const reason = `Не удалось экспортировать изображение: ${err instanceof Error ? err.message : String(err)}`;
@@ -83,28 +98,23 @@ async function detectAndExport(): Promise<void> {
     }
     if (myRequest !== requestId) return; // выделение уже сменилось
 
-    postToUI({ type: 'IMAGE_BYTES', bytes, requestId: myRequest });
+    postToUI({
+        type: 'IMAGE_BYTES',
+        bytes,
+        requestId: myRequest,
+        nodeId: cover.id,
+        index,
+        total: queue.length,
+        skipped: skippedNote,
+    });
 }
 
 // ── Перекраска ─────────────────────────────────────────────────────────────────
-/** Применяет гармонию к анатомии выделения на момент клика по закешированной палитре. */
-function recolor(harmony: HarmonyId): void {
-    if (!cachedPalette) {
-        const reason = 'Палитра ещё не извлечена. Дождитесь её готовности и повторите';
-        figma.notify(reason);
-        return;
-    }
+/** Применяет гармонию к анатомии одной обложки по её палитре. */
+function recolorCover(anatomy: DetectedCover['anatomy'], palette: string[], harmony: HarmonyId): void {
+    const { stripes, kind, background } = anatomy;
 
-    // Анатомия на момент клика: ноды могли быть удалены/заменены после детекции.
-    // Отказ — в UI-панель, как при выделении.
-    const det = detectTarget();
-    if (!det.ok) {
-        postToUI(det.noImage ? { type: 'NO_IMAGE' } : { type: 'ERROR', message: det.reason });
-        return;
-    }
-    const { stripes, kind, background } = det.anatomy;
-
-    const seed = hashPalette(cachedPalette);
+    const seed = hashPalette(palette);
     const rng = mulberry32(seed);
 
     // baseMap по типу обложки (desktop: 11 элементов `mix`; mobile: 6 элементов).
@@ -112,7 +122,7 @@ function recolor(harmony: HarmonyId): void {
 
     // Читаем актуальные стопы на момент перекраски и строим модель ядра.
     const stripeMap = buildStripeMap(stripes);
-    const recolored = applyHarmony(harmony, cachedPalette, stripeMap, rng, { baseMap });
+    const recolored = applyHarmony(harmony, palette, stripeMap, rng, { baseMap });
 
     writeStops(stripes, recolored);
 
@@ -122,8 +132,8 @@ function recolor(harmony: HarmonyId): void {
         if (background.kind === 'gradient') {
             // Десктоп: один градиентный фон корня — ретинт под доминанту палитры
             // (palette[0]). Требует непустую палитру (для dominant).
-            if (cachedPalette.length > 0) {
-                const dominant = cachedPalette[0];
+            if (palette.length > 0) {
+                const dominant = palette[0];
                 const bg = background.target;
                 const bgStops = readGradientStops(bg.node, bg.fillIndex);
                 const retinted = retintBackground(dominant, bgStops);
@@ -133,7 +143,7 @@ function recolor(harmony: HarmonyId): void {
             // Мобайл: все 5 SOLID-таргетов (корень + «Branding» + 3 солида диммеров)
             // красим в ОДИН цвет — фон десктопной пары (ramp от доминанты)
             // в точке MOBILE_TINT_POS. rgb 0..255 → /255 → 0..1.
-            const tint = mobileBackgroundTint(cachedPalette[0]);
+            const tint = mobileBackgroundTint(palette[0]);
             const solid = { r: tint.r / 255, g: tint.g / 255, b: tint.b / 255 };
 
             for (const t of background.targets) {
@@ -141,7 +151,40 @@ function recolor(harmony: HarmonyId): void {
             }
         }
     }
+}
 
+/** Перекрашивает обложки выделения на момент клика, каждую — по её палитре. */
+function recolor(harmony: HarmonyId): void {
+    if (queue.length === 0 || palettes.size < queue.length) {
+        const reason = 'Палитра ещё не извлечена. Дождитесь её готовности и повторите';
+        figma.notify(reason);
+        return;
+    }
+
+    // Анатомия на момент клика: ноды могли быть удалены/заменены после детекции.
+    // Отказ — в UI-панель, как при выделении.
+    const sel = figma.currentPage.selection;
+    const det = detectSelection(sel);
+    if (!det.ok) {
+        postFailure(det);
+        return;
+    }
+
+    let recolored = 0;
+    for (const cover of det.covers) {
+        const palette = palettes.get(cover.target.id);
+        if (!palette) {
+            // Обложка без палитры (не было в детекции): считаем пропущенной.
+            det.skipped.notCover++;
+            continue;
+        }
+        recolorCover(cover.anatomy, palette, harmony);
+        recolored++;
+    }
+
+    if (sel.length > 1) {
+        postToUI({ type: 'RECOLOR_DONE', recolored, skipped: formatSkipped(det.skipped) });
+    }
     figma.notify('Готово');
 }
 
@@ -152,10 +195,15 @@ figma.ui.onmessage = (msg: UIToMain) => {
             // UI готов — запускаем детекцию текущего выделения.
             void detectAndExport();
             break;
-        case 'PALETTE':
-            // main кеширует палитру только последней детекции.
-            if (msg.requestId === requestId) cachedPalette = msg.palette;
+        case 'PALETTE': {
+            // main кеширует палитру только последней детекции и только ожидаемой
+            // обложки; затем экспортирует следующую.
+            const next = palettes.size;
+            if (msg.requestId !== requestId || queue[next]?.id !== msg.nodeId) break;
+            palettes.set(msg.nodeId, msg.palette);
+            if (palettes.size < queue.length) void exportCover(requestId, palettes.size);
             break;
+        }
         case 'RECOLOR_REQUEST':
             recolor(msg.harmony);
             break;
