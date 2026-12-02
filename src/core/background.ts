@@ -18,8 +18,10 @@
 // (осознанно: кламп исказил бы перепад светлоты фона); ограничивается только
 // величина сдвига.
 //
-// Грейскейл-фолбэк (No image): palette[0] серый (S≈0) → hslToRgb даёт серый
-// независимо от H → фон ретинтится в серый ramp. Отдельной ветки не нужно.
+// Ч/б доминанта (S < GRAY_S_MAX, тот же порог, что isGray в _rotational): фон не
+// ретинтится, а остаётся бордовым ramp мастера (MASTER_BG_STOPS), как фиксированный
+// фон исходника (css/components/banner.css:6-10). Серые полоски с прозрачными
+// стопами и opacity ложатся поверх, и бордовый просвечивает сквозь них.
 
 import { hexToHsl, rgbToHsl, hslToRgb, RGB } from './color-utils.js';
 import type { Stop } from './harmonies/index.js';
@@ -30,6 +32,7 @@ export const MASTER_BG_MEAN_L = 36.4;
 export const BG_SHIFT_FACTOR = 0.5;
 export const BG_DARK_MIN_L = 28;
 export const BG_LIGHT_MAX_L = 80;
+export const GRAY_S_MAX = 5;
 
 /**
  * Ретинт фонового градиента под доминанту палитры.
@@ -40,6 +43,13 @@ export const BG_LIGHT_MAX_L = 80;
  */
 export function retintBackground(dominantHex: string, stops: Stop[]): Stop[] {
     const dom = hexToHsl(dominantHex); // { h, s, l }
+    if (dom.s < GRAY_S_MAX) {
+        return stops.map((stop, i) => ({
+            position: stop.position,
+            rgb: { ...MASTER_BG_STOPS[Math.min(i, MASTER_BG_STOPS.length - 1)].rgb },
+            a: stop.a,
+        }));
+    }
     const ls = stops.map((s) => rgbToHsl(s.rgb.r, s.rgb.g, s.rgb.b).l);
     const mean = ls.reduce((sum, l) => sum + l, 0) / ls.length;
     // Исходный ramp мастера, восстановленный из формы текущих стопов. Отклонение
