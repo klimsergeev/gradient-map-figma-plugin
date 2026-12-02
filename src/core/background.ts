@@ -21,7 +21,7 @@
 // Грейскейл-фолбэк (No image): palette[0] серый (S≈0) → hslToRgb даёт серый
 // независимо от H → фон ретинтится в серый ramp. Отдельной ветки не нужно.
 
-import { hexToHsl, rgbToHsl, hslToRgb } from './color-utils.js';
+import { hexToHsl, rgbToHsl, hslToRgb, RGB } from './color-utils.js';
 import type { Stop } from './harmonies/index.js';
 
 // Средняя светлота стопов фона мастер-компонента (#640F2A L≈22.5, #DA4126 L≈50.2).
@@ -55,4 +55,27 @@ export function retintBackground(dominantHex: string, stops: Stop[]): Stop[] {
         rgb: hslToRgb(dom.h, dom.s, origLs[i] + shift),
         a: stop.a, // сохраняем
     }));
+}
+
+// Фон мастера десктопной обложки («Cover / Desktop cover»): #650F2A → #DA4126.
+// Для ретинта важна только форма ramp (перепад светлоты), см. retintBackground.
+export const MASTER_BG_STOPS: Stop[] = [
+    { position: 0, rgb: { r: 0x65, g: 0x0f, b: 0x2a }, a: 1 },
+    { position: 1, rgb: { r: 0xda, g: 0x41, b: 0x26 }, a: 1 },
+];
+
+// Средняя позиция десктопного градиента фона под областью полосок (из
+// gradientTransform мастера «Cover / Desktop cover»).
+export const MOBILE_TINT_POS = 0.18;
+
+/**
+ * Цвет SOLID-зон мобильной обложки: фон десктопной пары (retintBackground от
+ * доминанты по ramp мастера) в точке MOBILE_TINT_POS, линейно по RGB между
+ * двумя стопами ramp, как интерполирует градиент Figma.
+ * @returns RGB 0..255.
+ */
+export function mobileBackgroundTint(dominantHex: string): RGB {
+    const [dark, light] = retintBackground(dominantHex, MASTER_BG_STOPS).map((s) => s.rgb);
+    const mix = (a: number, b: number) => Math.round(a + (b - a) * MOBILE_TINT_POS);
+    return { r: mix(dark.r, light.r), g: mix(dark.g, light.g), b: mix(dark.b, light.b) };
 }

@@ -4,6 +4,8 @@ import {
     MASTER_BG_MEAN_L,
     BG_DARK_MIN_L,
     BG_LIGHT_MAX_L,
+    MASTER_BG_STOPS,
+    mobileBackgroundTint,
 } from './background.js';
 import { hexToHsl, rgbToHsl } from './color-utils.js';
 import type { Stop } from './harmonies/index.js';
@@ -107,5 +109,17 @@ describe('retintBackground', () => {
         const withHash = retintBackground('#457b9d', mkBgStops());
         const without = retintBackground('457b9d', mkBgStops());
         expect(without).toEqual(withHash);
+    });
+});
+
+describe('mobileBackgroundTint', () => {
+    // Эталон снят с пары обложек в Figma: доминанта #fac307 даёт фон десктопа
+    // #937203 → #FBCB2A, SOLID-зоны мобайла — #A6820A.
+    it('фон десктопной пары в точке 0.18 ramp', () => {
+        expect(retintBackground('#fac307', MASTER_BG_STOPS).map((s) => s.rgb)).toEqual([
+            { r: 0x93, g: 0x72, b: 0x03 },
+            { r: 0xfb, g: 0xcb, b: 0x2a },
+        ]);
+        expect(mobileBackgroundTint('#fac307')).toEqual({ r: 0xa6, g: 0x82, b: 0x0a });
     });
 });
