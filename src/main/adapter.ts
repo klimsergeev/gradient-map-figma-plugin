@@ -252,6 +252,24 @@ function firstSolidFillIndex(fills: readonly Paint[]): number {
 }
 
 /**
+ * Слой-источник палитры: первый «Image content» без видимого LAYER_BLUR. В fallback-
+ * варианте десктопа первым идёт размытая подложка того же фото — её блюр усредняет
+ * цвета, и палитра расходится с обычным вариантом. Если размыты все — первый по имени.
+ */
+export function findImageContent(root: SceneNode): SceneNode | null {
+    const all: SceneNode[] = [];
+    const visit = (n: SceneNode) => {
+        if (n.name === IMAGE_CONTENT_NAME) all.push(n);
+        if ('children' in n) n.children.forEach(visit);
+    };
+    visit(root);
+    const sharp = all.find(
+        (n) => !('effects' in n && n.effects.some((e) => e.type === 'LAYER_BLUR' && e.visible)),
+    );
+    return sharp ?? all[0] ?? null;
+}
+
+/**
  * Общий поиск слоя-изображения «Image content» (IMAGE fill, imageHash !== null).
  * Используется обоими kind — источник палитры один. Возвращает ноду или причину
  * отказа с флагом noImage (контракт NO_IMAGE одинаков для desktop/mobile).
@@ -261,7 +279,7 @@ function findImageNode(
 ):
     | { ok: true; imageNode: SceneNode & GeometryMixin }
     | { ok: false; reason: string; noImage: true } {
-    const imageNode = findByName(root, IMAGE_CONTENT_NAME);
+    const imageNode = findImageContent(root);
     if (!imageNode || !hasReadableFills(imageNode)) {
         return { ok: false, reason: `Не найден слой-изображение «${IMAGE_CONTENT_NAME}». Возможно, вариант без изображения`, noImage: true };
     }
