@@ -21,8 +21,9 @@ import type { DetectedCover } from './adapter.js';
 // baseMap по типу обложки.
 // Десктоп — `mix` (11 элементов).
 const BASE_MAP_DESKTOP = DISTRIBUTIONS.mix.map;
-// Мобайл — `[0,1,2,3,4,0]` (6 элементов, раскладка цвет→стоп «BG»).
-const BASE_MAP_MOBILE: readonly number[] = [0, 1, 2, 3, 4, 0];
+// Мобайл — `[1,2,3,4,2,3]` (6 полосок «BG»): palette[0] остаётся только фону
+// (SOLID-зоны), широкая z1 берёт palette[1], остальные — palette[2..4] по кругу.
+const BASE_MAP_MOBILE: readonly number[] = [1, 2, 3, 4, 2, 3];
 
 /** Типобезопасная отправка сообщения в UI. */
 function postToUI(msg: MainToUI): void {
